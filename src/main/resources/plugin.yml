@@ -1,0 +1,143 @@
+name: RestoreIt
+version: '0.1.0-alpha.1'
+description: Efficient arena snapshot and restoration plugin for Minecraft servers
+author: DefectiveVortex
+website: https://github.com/DefectiveVortex/RestoreIt
+
+main: com.restoreit.RestoreItPlugin
+api-version: '1.20'
+
+# Paper API requirement
+servers:
+  paper: '1.20'
+
+# Plugin Dependencies
+depend:
+  - WorldEdit
+
+# Soft Dependencies (optional but recommended)
+softdepend:
+  - PlaceholderAPI
+  - LuckPerms
+
+# Commands
+commands:
+  restoreit:
+    description: Main RestoreIt command with snapshot and arena management
+    usage: |
+      /restoreit <subcommand> [args...]
+      Subcommands:
+        arena create|delete|list|info [args...]
+        snapshot <arena> <name> [description] - Create snapshot
+        restore <arena> <snapshot> - Restore snapshot (Phase 4)
+        list [arena] - List snapshots
+        info <arena> <snapshot> - Show snapshot info
+        status - Show active operations
+    aliases: [ri, restore]
+    permission: restoreit.use
+    permission-message: "§cYou don't have permission to use RestoreIt commands!"
+
+# Permissions
+permissions:
+  # Root permission
+  restoreit.*:
+    description: Grants all RestoreIt permissions
+    default: op
+    children:
+      restoreit.use: true
+      restoreit.admin: true
+      restoreit.arena.*: true
+      restoreit.snapshot.*: true
+
+  # Basic usage permission
+  restoreit.use:
+    description: Allows basic RestoreIt usage
+    default: true
+
+  # Administrative permissions
+  restoreit.admin:
+    description: Administrative access to RestoreIt
+    default: op
+    children:
+      restoreit.reload: true
+      restoreit.debug: true
+
+  restoreit.reload:
+    description: Allows reloading plugin configuration
+    default: op
+
+  restoreit.debug:
+    description: Allows access to debug commands and information
+    default: op
+
+  # Arena permissions
+  restoreit.arena.*:
+    description: Grants all arena permissions
+    default: op
+    children:
+      restoreit.arena.use: true
+      restoreit.arena.create: true
+      restoreit.arena.delete: true
+      restoreit.arena.modify: true
+      restoreit.arena.list: true
+      restoreit.arena.info: true
+
+  restoreit.arena.use:
+    description: Basic arena command access
+    default: true
+
+  restoreit.arena.create:
+    description: Allows creating new arenas
+    default: op
+
+  restoreit.arena.delete:
+    description: Allows deleting arenas
+    default: op
+
+  restoreit.arena.modify:
+    description: Allows modifying existing arenas
+    default: op
+
+  restoreit.arena.list:
+    description: Allows listing arenas
+    default: true
+
+  restoreit.arena.info:
+    description: Allows viewing arena information
+    default: true
+
+  # Snapshot permissions
+  restoreit.snapshot.*:
+    description: Grants all snapshot permissions
+    default: op
+    children:
+      restoreit.snapshot.use: true
+      restoreit.snapshot.create: true
+      restoreit.snapshot.delete: true
+      restoreit.snapshot.restore: true
+      restoreit.snapshot.list: true
+      restoreit.snapshot.info: true
+
+  restoreit.snapshot.use:
+    description: Basic snapshot command access
+    default: true
+
+  restoreit.snapshot.create:
+    description: Allows creating snapshots
+    default: op
+
+  restoreit.snapshot.delete:
+    description: Allows deleting snapshots
+    default: op
+
+  restoreit.snapshot.restore:
+    description: Allows restoring from snapshots
+    default: op
+
+  restoreit.snapshot.list:
+    description: Allows listing snapshots
+    default: true
+
+  restoreit.snapshot.info:
+    description: Allows viewing snapshot information
+    default: true

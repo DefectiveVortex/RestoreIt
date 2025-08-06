@@ -1,0 +1,63 @@
+# ======================================
+# RestoreIt English Language File
+# ======================================
+
+# General messages
+prefix: "§8[§bRestoreIt§8]§r "
+no-permission: "§cYou don't have permission to do that!"
+command-usage: "§cUsage: {0}"
+player-only: "§cThis command can only be used by players!"
+invalid-args: "§cInvalid arguments. Use §e{0}§c for help."
+operation-success: "§aOperation completed successfully!"
+operation-failed: "§cOperation failed: {0}"
+
+# Arena messages
+arena:
+  created: "§aArena created successfully!"
+  deleted: "§aArena deleted successfully!"
+  not-found: "§cArena not found!"
+  already-exists: "That arena already exists!"
+  list-header: "§6§lArenas ({0}):"
+  list-entry: "§8- §e{0} §7({1} blocks, {2} snapshots)"
+  info: "§6Arena Info: §e{0}\n§7Size: §f{1} blocks\n§7Snapshots: §f{2}\n§7Created: §f{3}"
+
+# Snapshot messages
+snapshot:
+  created: "§aSnapshot '§e{0}§a' created for arena '§e{1}§a'!"
+  deleted: "§aSnapshot '§e{0}§a' deleted successfully!"
+  not-found: "§cSnapshot '§e{0}§c' not found!"
+  restored: "§aArena '§e{0}§a' restored to snapshot '§e{1}§a'!"
+  list-header: "§6§lSnapshots for arena '§e{0}§6§l' ({1}):"
+  list-entry: "§8- §e{0} §7(created: {1})"
+
+# Restoration messages  
+restore:
+  starting: "§6Starting restoration of arena '§e{0}§6' to snapshot '§e{1}§6'..."
+  success: "§aArena '§e{0}§a' successfully restored to snapshot '§e{1}§a'!"
+  failed: "§cRestoration failed: {0}"
+  in-progress: "§cArena '§e{0}§c' is already being restored!"
+  completed-info: "§7Restoration completed in §f{0}s"
+  progress: "§6Restoring... §e{0}§6 blocks processed"
+
+# Error messages
+error:
+  worldedit-required: "§cWorldEdit is required but not available!"
+  no-selection: "§cYou need to make a WorldEdit selection first!"
+  invalid-selection: "§cInvalid WorldEdit selection!"
+  arena-too-large: "§cArena is too large! Maximum size: {0} blocks"
+  operation-in-progress: "§cAnother operation is already in progress for this arena!"
+
+# Command help messages
+help:
+  main-header: "§6§lRestoreIt Commands:"
+  main-description: "§7Arena snapshot and restoration plugin"
+  arena-help: "§e/arena <create|delete|list|info> §7- Manage arenas"
+  snapshot-help: "§e/snapshot <create|delete|list|restore> §7- Manage snapshots"
+  reload-help: "§e/restoreit reload §7- Reload configuration"
+  
+# Status messages
+status:
+  enabled: "§aRestoreIt is enabled and ready!"
+  disabled: "§cRestoreIt is disabled"
+  reloading: "§eReloading RestoreIt..."
+  reloaded: "§aRestoreIt reloaded successfully!"
