@@ -109,6 +109,12 @@ public final class RestoreManager {
             future.complete(RestoreResult.failure("Arena '" + arena.getName() + "' is already being restored"));
             return future;
         }
+
+        if (activeRestorations.size() >= configManager.getMaxConcurrentRestores()) {
+            CompletableFuture<RestoreResult> future = new CompletableFuture<>();
+            future.complete(RestoreResult.failure("Maximum concurrent restore limit reached"));
+            return future;
+        }
         
         // Create restore operation tracker
         RestoreOperation operation = new RestoreOperation(operationId, arena, snapshot, initiator, LocalDateTime.now());
@@ -190,38 +196,34 @@ public final class RestoreManager {
                 return;
             }
             
-            // Create edit session with configured limits
-            EditSession editSession = WorldEdit.getInstance().newEditSession(
+            try (EditSession editSession = WorldEdit.getInstance().newEditSession(
                 BukkitAdapter.adapt(bukkitWorld)
-            );
-            
-            // Apply configuration settings to edit session
-            int blockChangeLimit = configManager.getBatchSize() * 1000; // Use batch size as a multiplier
-            editSession.setBlockChangeLimit(blockChangeLimit);
-            
-            // Calculate paste position (min point of arena)
-            BlockVector3 pastePosition = BlockVector3.at(
-                arena.getRegion().getMinX(),
-                arena.getRegion().getMinY(), 
-                arena.getRegion().getMinZ()
-            );
-            
-            // Create clipboard holder and paste operation
-            ClipboardHolder clipboardHolder = new ClipboardHolder(clipboard);
-            Operation pasteOperation = clipboardHolder
-                .createPaste(editSession)
-                .to(pastePosition)
-                .ignoreAirBlocks(false) // Include air blocks to clear areas
-                .build();
-            
-            // Execute the paste operation
-            Operations.complete(pasteOperation);
-            
-            // Update operation statistics
-            operation.setBlocksProcessed(clipboard.getRegion().getVolume());
-            
-            // Close edit session
-            editSession.close();
+            )) {
+                // Apply configuration settings to edit session
+                int blockChangeLimit = configManager.getBatchSize() * 1000; // Use batch size as a multiplier
+                editSession.setBlockChangeLimit(blockChangeLimit);
+
+                // Calculate paste position (min point of arena)
+                BlockVector3 pastePosition = BlockVector3.at(
+                    arena.getRegion().getMinX(),
+                    arena.getRegion().getMinY(),
+                    arena.getRegion().getMinZ()
+                );
+
+                // Create clipboard holder and paste operation
+                ClipboardHolder clipboardHolder = new ClipboardHolder(clipboard);
+                Operation pasteOperation = clipboardHolder
+                    .createPaste(editSession)
+                    .to(pastePosition)
+                    .ignoreAirBlocks(false) // Include air blocks to clear areas
+                    .build();
+
+                // Execute the paste operation
+                Operations.complete(pasteOperation);
+
+                // Update operation statistics
+                operation.setBlocksProcessed(clipboard.getRegion().getVolume());
+            }
             
             result.complete(RestoreResult.success(operation.getBlocksProcessed()));
             

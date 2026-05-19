@@ -7,12 +7,12 @@
 
     <groupId>com.restoreit</groupId>
     <artifactId>RestoreIt</artifactId>
-    <version>1.0</version>
+    <version>1.1.0</version>
     <packaging>jar</packaging>
 
     <name>RestoreIt</name>
     <description>Efficient arena snapshot and restoration plugin for Minecraft servers</description>
-    <url>https://github.com/RestoreIt/RestoreIt</url>
+    <url>https://github.com/DefectiveVortex/RestoreIt</url>
 
     <properties>
         <maven.compiler.source>17</maven.compiler.source>

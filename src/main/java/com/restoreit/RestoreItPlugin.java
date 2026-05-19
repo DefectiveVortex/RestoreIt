@@ -2,6 +2,7 @@ package com.restoreit;
 
 import com.restoreit.command.RestoreItCommand;
 import com.restoreit.config.ConfigManager;
+import com.restoreit.core.AutoRestoreManager;
 import com.restoreit.core.ArenaManager;
 import com.restoreit.core.RestoreManager;
 import com.restoreit.core.SnapshotManager;
@@ -20,7 +21,7 @@ import org.jetbrains.annotations.NotNull;
  * using WorldEdit integration and Paper API optimizations.
  * 
  * @author DefectiveVortex
- * @version 0.1.0-alpha.1
+ * @version 1.1.0
  * @since 1.0
  */
 public final class RestoreItPlugin extends JavaPlugin {
@@ -34,6 +35,7 @@ public final class RestoreItPlugin extends JavaPlugin {
     private ArenaManager arenaManager;
     private SnapshotManager snapshotManager;
     private RestoreManager restoreManager;
+    private AutoRestoreManager autoRestoreManager;
 
     /**
      * Plugin enable method - main initialization
@@ -89,6 +91,10 @@ public final class RestoreItPlugin extends JavaPlugin {
     public void onDisable() {
         try {
             // Graceful shutdown of async operations
+            if (autoRestoreManager != null) {
+                autoRestoreManager.shutdown();
+            }
+
             if (restoreManager != null) {
                 restoreManager.shutdown();
             }
@@ -165,11 +171,13 @@ public final class RestoreItPlugin extends JavaPlugin {
         this.snapshotManager = new SnapshotManager(this, worldEditIntegration, configManager);
         this.restoreManager = new RestoreManager(this, worldEditIntegration, configManager, 
                                                 messageManager, snapshotManager.getSnapshotStorage());
+        this.autoRestoreManager = new AutoRestoreManager(this, configManager, arenaManager, snapshotManager, restoreManager);
         
         // Register managers in dependency container
         container.register(ArenaManager.class, arenaManager);
         container.register(SnapshotManager.class, snapshotManager);
         container.register(RestoreManager.class, restoreManager);
+        container.register(AutoRestoreManager.class, autoRestoreManager);
         
         getLogger().info("WorldEdit integration initialized");
     }
@@ -184,7 +192,8 @@ public final class RestoreItPlugin extends JavaPlugin {
         
         // Register main command that handles everything under /restoreit
         RestoreItCommand mainCommand = new RestoreItCommand(this, arenaManager, snapshotManager, 
-                                                           restoreManager, messageManager);
+                                                           restoreManager, messageManager,
+                                                           configManager, autoRestoreManager);
         
         // Register only the main command (arena and snapshot are now subcommands)
         getCommand("restoreit").setExecutor(mainCommand);
@@ -194,6 +203,9 @@ public final class RestoreItPlugin extends JavaPlugin {
         container.register(RestoreItCommand.class, mainCommand);
         
         getLogger().info("Command system initialized with unified /restoreit command");
+
+        autoRestoreManager.reloadSchedules();
+        getLogger().info("Auto-restore schedules initialized");
     }
 
     /**

@@ -9,6 +9,7 @@ RestoreIt allows server administrators to easily create snapshots of arenas and 
 - **Arena Management**: Create and manage arenas using WorldEdit selections
 - **Snapshot System**: Take snapshots of arenas and store them efficiently
 - **Fast Restoration**: Restore arenas to any previous snapshot
+- **Automatic Restore Schedules**: Reapply a snapshot on a fixed interval
 - **Async Operations**: Non-blocking operations that won't lag your server
 - **Compressed Storage**: Efficient storage using Sponge Schematic format
 
@@ -69,6 +70,12 @@ All commands start with `/restoreit` (aliases: `/ri`, `/restore`)
 - `/restoreit restore <arena> <snapshot>` - Restore arena to snapshot
 - `/restoreit status` - Check active operations
 
+### Automatic Restore Commands
+- `/restoreit autorestore list` - Show configured restore schedules
+- `/restoreit autorestore set <arena> <snapshot> <intervalSeconds>` - Schedule recurring restores
+- `/restoreit autorestore remove <arena>` - Remove a recurring restore
+- `/restoreit autorestore enable|disable` - Toggle all recurring restores
+
 ## Permissions
 
 - `restoreit.use` - Basic command access (default: everyone)
@@ -76,6 +83,8 @@ All commands start with `/restoreit` (aliases: `/ri`, `/restore`)
 - `restoreit.arena.delete` - Delete arenas (default: ops)
 - `restoreit.snapshot.create` - Create snapshots (default: ops)
 - `restoreit.snapshot.restore` - Restore arenas (default: ops)
+- `restoreit.autorestore.view` - View automatic restore schedules (default: everyone)
+- `restoreit.autorestore.manage` - Manage automatic restore schedules (default: ops)
 - `restoreit.*` - All permissions (default: ops)
 
 ## Configuration
@@ -89,6 +98,13 @@ performance:
   async-operations: true           # Use async operations
   max-concurrent-restores: 5       # Max simultaneous restores
 
+auto-restore:
+  enabled: true
+  arenas:
+    duel:
+      snapshot: "round_start"
+      interval-seconds: 300
+
 storage:
   compression-enabled: true        # Compress snapshots
   compression-level: 6             # Compression level (0-9)
@@ -96,6 +112,6 @@ storage:
 
 ## Support
 
-- Report bugs and issues on GitHub
-- Contact @defectivevortex on Discord for support (faster support)
+- Report bugs and feature requests on GitHub Issues:
+  `https://github.com/DefectiveVortex/RestoreIt/issues`
 

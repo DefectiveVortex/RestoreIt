@@ -1,6 +1,8 @@
 package com.restoreit.command;
 
+import com.restoreit.config.ConfigManager;
 import com.restoreit.core.ArenaManager;
+import com.restoreit.core.AutoRestoreManager;
 import com.restoreit.core.RestoreManager;
 import com.restoreit.core.SnapshotManager;
 import com.restoreit.model.Arena;
@@ -20,73 +22,64 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
 
 /**
- * Main RestoreIt command handler
- * 
- * Restructured to include both arena and snapshot management under /restoreit
- * to avoid conflicts with WorldEdit's snapshot system.
- * 
- * @author DefectiveVortex
- * @since 1.0
+ * Main RestoreIt command handler.
  */
 public final class RestoreItCommand implements CommandExecutor, TabCompleter {
-    
+
     private final JavaPlugin plugin;
     private final ArenaManager arenaManager;
     private final SnapshotManager snapshotManager;
     private final RestoreManager restoreManager;
     private final MessageManager messageManager;
+    private final ConfigManager configManager;
+    private final AutoRestoreManager autoRestoreManager;
     private final Logger logger;
-    
+
     // Command delegates
     private final ArenaCommand arenaCommand;
     private final SnapshotCommand snapshotCommand;
-    
-    /**
-     * Create a new RestoreIt command handler
-     * 
-     * @param plugin The plugin instance
-     * @param arenaManager The arena manager
-     * @param snapshotManager The snapshot manager
-     * @param restoreManager The restore manager  
-     * @param messageManager The message manager
-     */
-    public RestoreItCommand(@NotNull JavaPlugin plugin, @NotNull ArenaManager arenaManager,
-                           @NotNull SnapshotManager snapshotManager, @NotNull RestoreManager restoreManager,
-                           @NotNull MessageManager messageManager) {
+
+    public RestoreItCommand(@NotNull JavaPlugin plugin,
+                            @NotNull ArenaManager arenaManager,
+                            @NotNull SnapshotManager snapshotManager,
+                            @NotNull RestoreManager restoreManager,
+                            @NotNull MessageManager messageManager,
+                            @NotNull ConfigManager configManager,
+                            @NotNull AutoRestoreManager autoRestoreManager) {
         this.plugin = plugin;
         this.arenaManager = arenaManager;
         this.snapshotManager = snapshotManager;
         this.restoreManager = restoreManager;
         this.messageManager = messageManager;
+        this.configManager = configManager;
+        this.autoRestoreManager = autoRestoreManager;
         this.logger = plugin.getLogger();
-        
-        // Create command delegates for modularity
+
         this.arenaCommand = new ArenaCommand(plugin, arenaManager, messageManager);
         this.snapshotCommand = new SnapshotCommand(plugin, snapshotManager, arenaManager, messageManager);
     }
-    
+
     @Override
-    public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, 
-                           @NotNull String label, @NotNull String[] args) {
-        
-        // Check basic permission
+    public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command,
+                             @NotNull String label, @NotNull String[] args) {
+
         if (!sender.hasPermission("restoreit.use")) {
             messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
             return true;
         }
-        
-        // Handle empty command - show help
+
         if (args.length == 0) {
             showHelp(sender);
             return true;
         }
-        
+
         String subCommand = args[0].toLowerCase();
-        
+
         switch (subCommand) {
             case "help" -> {
                 showHelp(sender);
@@ -102,11 +95,9 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             case "debug" -> {
                 return handleDebug(sender);
             }
-            // Arena management
             case "arena" -> {
                 return delegateToArenaCommand(sender, command, label, Arrays.copyOfRange(args, 1, args.length));
             }
-            // Snapshot operations
             case "snapshot" -> {
                 return handleSnapshotCreate(sender, Arrays.copyOfRange(args, 1, args.length));
             }
@@ -125,6 +116,9 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             case "delete", "remove" -> {
                 return handleSnapshotDelete(sender, Arrays.copyOfRange(args, 1, args.length));
             }
+            case "autorestore" -> {
+                return handleAutoRestore(sender, Arrays.copyOfRange(args, 1, args.length));
+            }
             default -> {
                 messageManager.sendError(sender, "Unknown subcommand: " + subCommand);
                 showHelp(sender);
@@ -132,31 +126,22 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             }
         }
     }
-    
-    /**
-     * Show help information to the sender
-     * 
-     * @param sender The command sender
-     */
+
     private void showHelp(@NotNull CommandSender sender) {
         Component header = Component.text("RestoreIt Commands", NamedTextColor.GOLD)
             .append(Component.text(" - Arena Snapshot & Restoration", NamedTextColor.GRAY));
-        
+
         sender.sendMessage(messageManager.getPrefixedComponent().append(header));
-        
-        // System commands
+
         if (sender.hasPermission("restoreit.admin")) {
             sender.sendMessage(Component.text("  /restoreit help", NamedTextColor.YELLOW)
                 .append(Component.text(" - Show this help message", NamedTextColor.GRAY)));
-            
             sender.sendMessage(Component.text("  /restoreit version", NamedTextColor.YELLOW)
                 .append(Component.text(" - Show plugin version", NamedTextColor.GRAY)));
-                
             sender.sendMessage(Component.text("  /restoreit reload", NamedTextColor.YELLOW)
                 .append(Component.text(" - Reload plugin configuration", NamedTextColor.GRAY)));
         }
-        
-        // Arena management
+
         if (sender.hasPermission("restoreit.arena.use")) {
             sender.sendMessage(Component.text("Arena Management:", NamedTextColor.AQUA));
             sender.sendMessage(Component.text("  /restoreit arena create <name>", NamedTextColor.YELLOW)
@@ -166,12 +151,13 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("  /restoreit arena list", NamedTextColor.YELLOW)
                 .append(Component.text(" - List all arenas", NamedTextColor.GRAY)));
         }
-        
-        // Snapshot management
+
         if (sender.hasPermission("restoreit.snapshot.use")) {
             sender.sendMessage(Component.text("Snapshot Management:", NamedTextColor.AQUA));
             sender.sendMessage(Component.text("  /restoreit snapshot <arena> <name> [description]", NamedTextColor.YELLOW)
                 .append(Component.text(" - Create snapshot", NamedTextColor.GRAY)));
+            sender.sendMessage(Component.text("  /restoreit restore <arena> <name>", NamedTextColor.YELLOW)
+                .append(Component.text(" - Restore snapshot", NamedTextColor.GRAY)));
             sender.sendMessage(Component.text("  /restoreit list [arena]", NamedTextColor.YELLOW)
                 .append(Component.text(" - List snapshots", NamedTextColor.GRAY)));
             sender.sendMessage(Component.text("  /restoreit info <arena> <name>", NamedTextColor.YELLOW)
@@ -181,328 +167,426 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("  /restoreit status", NamedTextColor.YELLOW)
                 .append(Component.text(" - Show active operations", NamedTextColor.GRAY)));
         }
-        
-        // Future features
-        sender.sendMessage(Component.text("  /restoreit restore <arena> <name>", NamedTextColor.DARK_GRAY)
-            .append(Component.text(" - Restore snapshot", NamedTextColor.GREEN)));
+
+        if (canViewAutoRestore(sender)) {
+            sender.sendMessage(Component.text("Automatic Restore:", NamedTextColor.AQUA));
+            sender.sendMessage(Component.text("  /restoreit autorestore list", NamedTextColor.YELLOW)
+                .append(Component.text(" - Show configured schedules", NamedTextColor.GRAY)));
+        }
+
+        if (canManageAutoRestore(sender)) {
+            sender.sendMessage(Component.text("  /restoreit autorestore set <arena> <snapshot> <intervalSeconds>", NamedTextColor.YELLOW)
+                .append(Component.text(" - Schedule recurring restores", NamedTextColor.GRAY)));
+            sender.sendMessage(Component.text("  /restoreit autorestore remove <arena>", NamedTextColor.YELLOW)
+                .append(Component.text(" - Remove an arena schedule", NamedTextColor.GRAY)));
+            sender.sendMessage(Component.text("  /restoreit autorestore enable|disable", NamedTextColor.YELLOW)
+                .append(Component.text(" - Toggle all schedules", NamedTextColor.GRAY)));
+        }
     }
-    
-    /**
-     * Delegate arena commands to ArenaCommand
-     */
-    private boolean delegateToArenaCommand(@NotNull CommandSender sender, @NotNull Command command, 
-                                         @NotNull String label, @NotNull String[] args) {
+
+    private boolean delegateToArenaCommand(@NotNull CommandSender sender, @NotNull Command command,
+                                           @NotNull String label, @NotNull String[] args) {
         return arenaCommand.onCommand(sender, command, label, args);
     }
-    
-    /**
-     * Handle snapshot creation
-     */
+
     private boolean handleSnapshotCreate(@NotNull CommandSender sender, @NotNull String[] args) {
         if (!sender.hasPermission("restoreit.snapshot.create")) {
             messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
             return true;
         }
-        
+
         if (!(sender instanceof Player player)) {
             messageManager.sendMessage(sender, MessageManager.PLAYER_ONLY);
             return true;
         }
-        
+
         if (args.length < 2) {
             messageManager.sendError(sender, "Usage: /restoreit snapshot <arena> <name> [description]");
             return true;
         }
-        
+
         String arenaName = args[0];
         String snapshotName = args[1];
         String description = args.length > 2 ? String.join(" ", Arrays.copyOfRange(args, 2, args.length)) : null;
-        
-        // Validate arena exists
+
         Arena arena = arenaManager.getArena(arenaName);
         if (arena == null) {
             messageManager.sendMessage(sender, MessageManager.ARENA_NOT_FOUND, arenaName);
             return true;
         }
-        
-        // Validate snapshot name
+
         if (snapshotName.trim().isEmpty()) {
             messageManager.sendError(sender, "Snapshot name cannot be empty!");
             return true;
         }
-        
+
         if (snapshotManager.hasSnapshot(arenaName, snapshotName)) {
             messageManager.sendError(sender, "Snapshot '" + snapshotName + "' already exists in arena '" + arenaName + "'");
             return true;
         }
-        
-        // Start snapshot creation
+
         messageManager.sendInfo(sender, "Creating snapshot '" + snapshotName + "' for arena '" + arenaName + "'...");
-        
+
         CompletableFuture<Snapshot> future = snapshotManager.createSnapshot(arena, snapshotName, player, description);
-        
         future.whenComplete((snapshot, throwable) -> {
             if (throwable != null) {
                 messageManager.sendError(sender, "Failed to create snapshot: " + throwable.getMessage());
                 logger.warning("Snapshot creation failed for " + player.getName() + ": " + throwable.getMessage());
             } else {
                 messageManager.sendSuccess(sender, "Snapshot '" + snapshotName + "' created successfully!");
-                messageManager.sendInfo(sender, "Size: " + snapshot.getFormattedFileSize() + 
-                                               " (" + snapshot.getFormattedBlockCount() + " blocks)");
-                
+                messageManager.sendInfo(sender, "Size: " + snapshot.getFormattedFileSize() +
+                    " (" + snapshot.getFormattedBlockCount() + " blocks)");
             }
         });
-        
+
         return true;
     }
-    
-    /**
-     * Handle snapshot restoration
-     * Phase 4 implementation: Arena restoration functionality
-     */
+
     private boolean handleSnapshotRestore(@NotNull CommandSender sender, @NotNull String[] args) {
-        // Check permission
         if (!sender.hasPermission("restoreit.snapshot.restore")) {
             messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
             return true;
         }
-        
-        // Must be a player for location-based operations
-        if (!(sender instanceof Player)) {
-            messageManager.sendMessage(sender, MessageManager.PLAYER_ONLY);
-            return true;
-        }
-        
-        // Validate arguments: /restoreit restore <arena> <snapshot>
+
         if (args.length < 2) {
             messageManager.sendError(sender, "Usage: /restoreit restore <arena> <snapshot>");
             return true;
         }
-        
+
         String arenaName = args[0];
         String snapshotName = args[1];
-        
-        // Check if arena exists
+
         Arena arena = arenaManager.getArena(arenaName);
         if (arena == null) {
             messageManager.sendMessage(sender, MessageManager.ARENA_NOT_FOUND, arenaName);
             return true;
         }
-        
-        // Check if snapshot exists
+
         Snapshot snapshot = snapshotManager.getSnapshot(arenaName, snapshotName);
         if (snapshot == null) {
             messageManager.sendError(sender, "Snapshot '" + snapshotName + "' not found in arena '" + arenaName + "'");
             return true;
         }
-        
-        // Check if arena is already being restored
+
         if (restoreManager.isArenaBeingRestored(arena)) {
             messageManager.sendError(sender, "Arena '" + arenaName + "' is already being restored!");
             return true;
         }
-        
-        // Start restoration
-        messageManager.sendInfo(sender, "§6Starting restoration of arena '§e" + arenaName + 
-            "§6' to snapshot '§e" + snapshotName + "§6'...");
-        
+
+        messageManager.sendInfo(sender, "Starting restoration of arena '" + arenaName +
+            "' to snapshot '" + snapshotName + "'...");
+
         restoreManager.restoreArena(arena, snapshot, sender).whenComplete((result, throwable) -> {
             if (throwable != null) {
                 messageManager.sendError(sender, "Failed to restore arena: " + throwable.getMessage());
                 logger.warning("Restoration failed for arena '" + arenaName + "': " + throwable.getMessage());
             }
-            // Success/failure messages are handled by RestoreManager
         });
-        
+
         return true;
     }
-    
-    /**
-     * Handle snapshot listing
-     */
+
     private boolean handleSnapshotList(@NotNull CommandSender sender, @NotNull String[] args) {
         if (!sender.hasPermission("restoreit.snapshot.list")) {
             messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
             return true;
         }
-        
-        // Create modified args for snapshot command
+
         String[] snapshotArgs = new String[args.length + 1];
         snapshotArgs[0] = "list";
         System.arraycopy(args, 0, snapshotArgs, 1, args.length);
-        
+
         return snapshotCommand.onCommand(sender, null, "snapshot", snapshotArgs);
     }
-    
-    /**
-     * Handle snapshot info
-     */
+
     private boolean handleSnapshotInfo(@NotNull CommandSender sender, @NotNull String[] args) {
         if (!sender.hasPermission("restoreit.snapshot.info")) {
             messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
             return true;
         }
-        
-        // Create modified args for snapshot command
+
         String[] snapshotArgs = new String[args.length + 1];
         snapshotArgs[0] = "info";
         System.arraycopy(args, 0, snapshotArgs, 1, args.length);
-        
+
         return snapshotCommand.onCommand(sender, null, "snapshot", snapshotArgs);
     }
-    
-    /**
-     * Handle snapshot status
-     */
+
     private boolean handleSnapshotStatus(@NotNull CommandSender sender) {
         if (!sender.hasPermission("restoreit.snapshot.list")) {
             messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
             return true;
         }
-        
+
         return snapshotCommand.onCommand(sender, null, "snapshot", new String[]{"status"});
     }
-    
-    /**
-     * Handle snapshot deletion
-     */
+
     private boolean handleSnapshotDelete(@NotNull CommandSender sender, @NotNull String[] args) {
         if (!sender.hasPermission("restoreit.snapshot.delete")) {
             messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
             return true;
         }
-        
-        // Create modified args for snapshot command
+
         String[] snapshotArgs = new String[args.length + 1];
         snapshotArgs[0] = "delete";
         System.arraycopy(args, 0, snapshotArgs, 1, args.length);
-        
+
         return snapshotCommand.onCommand(sender, null, "snapshot", snapshotArgs);
     }
-    
-    /**
-     * Show version information to the sender
-     * 
-     * @param sender The command sender
-     */
+
+    private boolean handleAutoRestore(@NotNull CommandSender sender, @NotNull String[] args) {
+        if (args.length == 0 || "help".equalsIgnoreCase(args[0])) {
+            showAutoRestoreHelp(sender);
+            return true;
+        }
+
+        String action = args[0].toLowerCase();
+        switch (action) {
+            case "list" -> {
+                if (!canViewAutoRestore(sender)) {
+                    messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
+                    return true;
+                }
+
+                Map<String, ConfigManager.AutoRestoreEntry> entries = configManager.getAutoRestoreEntries();
+                String enabledState = configManager.isAutoRestoreEnabled() ? "enabled" : "disabled";
+                messageManager.sendInfo(sender, "Auto-restore is currently " + enabledState +
+                    ". Active schedules: " + autoRestoreManager.getScheduledCount());
+
+                if (entries.isEmpty()) {
+                    messageManager.sendWarning(sender, "No auto-restore schedules configured.");
+                    return true;
+                }
+
+                sender.sendMessage(Component.text("Configured Schedules:", NamedTextColor.AQUA));
+                entries.values().stream()
+                    .sorted((left, right) -> left.getArenaName().compareToIgnoreCase(right.getArenaName()))
+                    .forEach(entry -> {
+                        boolean active = autoRestoreManager.isArenaScheduled(entry.getArenaName());
+                        Component line = Component.text("  " + entry.getArenaName(), NamedTextColor.YELLOW)
+                            .append(Component.text(" -> " + entry.getSnapshotName() +
+                                " every " + entry.getIntervalSeconds() + "s", NamedTextColor.GRAY))
+                            .append(Component.text(active ? " [active]" : " [inactive]",
+                                active ? NamedTextColor.GREEN : NamedTextColor.RED));
+                        sender.sendMessage(line);
+                    });
+                return true;
+            }
+            case "set" -> {
+                if (!canManageAutoRestore(sender)) {
+                    messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
+                    return true;
+                }
+
+                if (args.length < 4) {
+                    messageManager.sendError(sender, "Usage: /restoreit autorestore set <arena> <snapshot> <intervalSeconds>");
+                    return true;
+                }
+
+                String arenaName = args[1];
+                String snapshotName = args[2];
+                int intervalSeconds;
+                try {
+                    intervalSeconds = Integer.parseInt(args[3]);
+                } catch (NumberFormatException ex) {
+                    messageManager.sendError(sender, "Interval must be a whole number of seconds.");
+                    return true;
+                }
+
+                if (intervalSeconds < 30 || intervalSeconds > 86400) {
+                    messageManager.sendError(sender, "Interval must be between 30 and 86400 seconds.");
+                    return true;
+                }
+
+                Arena arena = arenaManager.getArena(arenaName);
+                if (arena == null) {
+                    messageManager.sendMessage(sender, MessageManager.ARENA_NOT_FOUND, arenaName);
+                    return true;
+                }
+
+                Snapshot snapshot = snapshotManager.getSnapshot(arenaName, snapshotName);
+                if (snapshot == null) {
+                    messageManager.sendError(sender, "Snapshot '" + snapshotName + "' not found in arena '" + arenaName + "'");
+                    return true;
+                }
+
+                configManager.setAutoRestoreEntry(arena.getName(), snapshot.getName(), intervalSeconds);
+                autoRestoreManager.reloadSchedules();
+
+                messageManager.sendSuccess(sender, "Auto-restore configured for arena '" + arena.getName() +
+                    "' every " + intervalSeconds + " seconds using snapshot '" + snapshot.getName() + "'.");
+                return true;
+            }
+            case "remove", "delete" -> {
+                if (!canManageAutoRestore(sender)) {
+                    messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
+                    return true;
+                }
+
+                if (args.length < 2) {
+                    messageManager.sendError(sender, "Usage: /restoreit autorestore remove <arena>");
+                    return true;
+                }
+
+                if (!configManager.removeAutoRestoreEntry(args[1])) {
+                    messageManager.sendError(sender, "No auto-restore schedule exists for arena '" + args[1] + "'.");
+                    return true;
+                }
+
+                autoRestoreManager.reloadSchedules();
+                messageManager.sendSuccess(sender, "Removed auto-restore schedule for arena '" + args[1] + "'.");
+                return true;
+            }
+            case "enable" -> {
+                if (!canManageAutoRestore(sender)) {
+                    messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
+                    return true;
+                }
+
+                configManager.setAutoRestoreEnabled(true);
+                autoRestoreManager.reloadSchedules();
+                messageManager.sendSuccess(sender, "Auto-restore schedules enabled.");
+                return true;
+            }
+            case "disable" -> {
+                if (!canManageAutoRestore(sender)) {
+                    messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
+                    return true;
+                }
+
+                configManager.setAutoRestoreEnabled(false);
+                autoRestoreManager.reloadSchedules();
+                messageManager.sendSuccess(sender, "Auto-restore schedules disabled.");
+                return true;
+            }
+            default -> {
+                messageManager.sendError(sender, "Unknown autorestore action: " + action);
+                showAutoRestoreHelp(sender);
+                return true;
+            }
+        }
+    }
+
+    private void showAutoRestoreHelp(@NotNull CommandSender sender) {
+        sender.sendMessage(Component.text("Automatic Restore Commands", NamedTextColor.GOLD));
+
+        if (canViewAutoRestore(sender)) {
+            sender.sendMessage(Component.text("  /restoreit autorestore list", NamedTextColor.YELLOW)
+                .append(Component.text(" - Show configured schedules", NamedTextColor.GRAY)));
+        }
+
+        if (canManageAutoRestore(sender)) {
+            sender.sendMessage(Component.text("  /restoreit autorestore set <arena> <snapshot> <intervalSeconds>", NamedTextColor.YELLOW)
+                .append(Component.text(" - Create or update a schedule", NamedTextColor.GRAY)));
+            sender.sendMessage(Component.text("  /restoreit autorestore remove <arena>", NamedTextColor.YELLOW)
+                .append(Component.text(" - Remove a schedule", NamedTextColor.GRAY)));
+            sender.sendMessage(Component.text("  /restoreit autorestore enable", NamedTextColor.YELLOW)
+                .append(Component.text(" - Enable all schedules", NamedTextColor.GRAY)));
+            sender.sendMessage(Component.text("  /restoreit autorestore disable", NamedTextColor.YELLOW)
+                .append(Component.text(" - Disable all schedules", NamedTextColor.GRAY)));
+        }
+    }
+
     private void showVersion(@NotNull CommandSender sender) {
         String version = plugin.getPluginMeta().getVersion();
-        
+
         Component versionMessage = Component.text("RestoreIt ", NamedTextColor.GREEN)
             .append(Component.text("v" + version, NamedTextColor.YELLOW))
             .append(Component.text(" by ", NamedTextColor.GRAY))
             .append(Component.text("RestoreIt Team", NamedTextColor.AQUA));
-        
+
         sender.sendMessage(messageManager.getPrefixedComponent().append(versionMessage));
-        
-        Component description = Component.text("Efficient arena snapshot and restoration plugin", NamedTextColor.GRAY);
-        sender.sendMessage(messageManager.getPrefixedComponent().append(description));
+        sender.sendMessage(messageManager.getPrefixedComponent().append(
+            Component.text("Efficient arena snapshot and restoration plugin", NamedTextColor.GRAY)
+        ));
     }
-    
-    /**
-     * Handle reload command
-     * 
-     * @param sender The command sender
-     * @return true if command was handled
-     */
+
     private boolean handleReload(@NotNull CommandSender sender) {
         if (!sender.hasPermission("restoreit.reload")) {
             messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
             return true;
         }
-        
+
         try {
             messageManager.sendInfo(sender, "Reloading RestoreIt configuration...");
-            
-            // Reload configuration
-            plugin.reloadConfig();
+
+            configManager.reloadConfig();
             messageManager.reload();
-            
+            autoRestoreManager.reloadSchedules();
+
             messageManager.sendSuccess(sender, "RestoreIt reloaded successfully!");
-            
-            
         } catch (Exception e) {
             messageManager.sendError(sender, "Failed to reload: " + e.getMessage());
             logger.severe("Failed to reload configuration: " + e.getMessage());
         }
-        
+
         return true;
     }
-    
-    /**
-     * Handle debug command
-     * 
-     * @param sender The command sender
-     * @return true if command was handled
-     */
+
     private boolean handleDebug(@NotNull CommandSender sender) {
         if (!sender.hasPermission("restoreit.debug")) {
             messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
             return true;
         }
-        
+
         sender.sendMessage(Component.text("=== RestoreIt Debug Information ===", NamedTextColor.GOLD));
-        
-        // Plugin information
         sender.sendMessage(Component.text("Plugin Version: ", NamedTextColor.YELLOW)
             .append(Component.text(plugin.getPluginMeta().getVersion(), NamedTextColor.WHITE)));
-        
         sender.sendMessage(Component.text("Server Version: ", NamedTextColor.YELLOW)
             .append(Component.text(plugin.getServer().getVersion(), NamedTextColor.WHITE)));
-        
-        // Show enabled/disabled status
         sender.sendMessage(Component.text("Plugin Status: ", NamedTextColor.YELLOW)
-            .append(Component.text(plugin.isEnabled() ? "ENABLED" : "DISABLED", 
-                   plugin.isEnabled() ? NamedTextColor.GREEN : NamedTextColor.RED)));
-        
+            .append(Component.text(plugin.isEnabled() ? "ENABLED" : "DISABLED",
+                plugin.isEnabled() ? NamedTextColor.GREEN : NamedTextColor.RED)));
+        sender.sendMessage(Component.text("Auto-Restore Enabled: ", NamedTextColor.YELLOW)
+            .append(Component.text(configManager.isAutoRestoreEnabled() ? "YES" : "NO",
+                configManager.isAutoRestoreEnabled() ? NamedTextColor.GREEN : NamedTextColor.RED)));
+
         return true;
     }
-    
+
     @Override
     @Nullable
     public List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
-                                    @NotNull String alias, @NotNull String[] args) {
-        
+                                      @NotNull String alias, @NotNull String[] args) {
+
         if (!sender.hasPermission("restoreit.use")) {
             return List.of();
         }
-        
+
         if (args.length == 1) {
-            List<String> subCommands = new ArrayList<>(Arrays.asList("help", "version", "list", "info", "status"));
-            
-            // Add permission-restricted commands
+            List<String> subCommands = new ArrayList<>(Arrays.asList("help", "version", "list", "info", "status", "restore"));
+
             if (sender.hasPermission("restoreit.admin")) {
                 subCommands.add("reload");
                 subCommands.add("debug");
             }
-            
+
             if (sender.hasPermission("restoreit.arena.use")) {
                 subCommands.add("arena");
             }
-            
+
             if (sender.hasPermission("restoreit.snapshot.create")) {
                 subCommands.add("snapshot");
             }
-            
+
             if (sender.hasPermission("restoreit.snapshot.delete")) {
                 subCommands.add("delete");
                 subCommands.add("remove");
             }
-            
-            // Future feature
-            subCommands.add("restore");
-            
-            // Filter by what the player has typed
+
+            if (canViewAutoRestore(sender) || canManageAutoRestore(sender)) {
+                subCommands.add("autorestore");
+            }
+
             String input = args[0].toLowerCase();
             return subCommands.stream()
                 .filter(sub -> sub.startsWith(input))
                 .sorted()
                 .toList();
         }
-        
-        // Handle subcommand tab completion
+
         String subCommand = args[0].toLowerCase();
-        
+
         switch (subCommand) {
             case "arena" -> {
                 if (sender.hasPermission("restoreit.arena.use")) {
@@ -511,7 +595,6 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             }
             case "snapshot", "delete", "remove", "info" -> {
                 if (args.length == 2) {
-                    // Tab complete arena names
                     String input = args[1].toLowerCase();
                     return arenaManager.getArenaNames(null).stream()
                         .filter(name -> name.toLowerCase().startsWith(input))
@@ -519,7 +602,6 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
                         .toList();
                 }
                 if (args.length == 3 && ("delete".equals(subCommand) || "remove".equals(subCommand) || "info".equals(subCommand))) {
-                    // Tab complete snapshot names for the arena
                     String arenaName = args[1];
                     String input = args[2].toLowerCase();
                     return snapshotManager.getSnapshots(arenaName).stream()
@@ -531,7 +613,6 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             }
             case "list" -> {
                 if (args.length == 2) {
-                    // Tab complete arena names for list command
                     String input = args[1].toLowerCase();
                     return arenaManager.getArenaNames(null).stream()
                         .filter(name -> name.toLowerCase().startsWith(input))
@@ -540,7 +621,6 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
                 }
             }
             case "restore" -> {
-                // Future feature - same as delete/info
                 if (args.length == 2) {
                     String input = args[1].toLowerCase();
                     return arenaManager.getArenaNames(null).stream()
@@ -558,8 +638,70 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
                         .toList();
                 }
             }
+            case "autorestore" -> {
+                return handleAutoRestoreTabCompletion(sender, args);
+            }
         }
-        
+
         return List.of();
+    }
+
+    @NotNull
+    private List<String> handleAutoRestoreTabCompletion(@NotNull CommandSender sender, @NotNull String[] args) {
+        if (args.length == 2) {
+            List<String> actions = new ArrayList<>();
+            if (canViewAutoRestore(sender)) {
+                actions.add("list");
+            }
+            if (canManageAutoRestore(sender)) {
+                actions.add("set");
+                actions.add("remove");
+                actions.add("delete");
+                actions.add("enable");
+                actions.add("disable");
+            }
+            actions.add("help");
+
+            String input = args[1].toLowerCase();
+            return actions.stream()
+                .filter(action -> action.startsWith(input))
+                .sorted()
+                .toList();
+        }
+
+        if (args.length == 3 && ("set".equalsIgnoreCase(args[1]) || "remove".equalsIgnoreCase(args[1]) || "delete".equalsIgnoreCase(args[1]))) {
+            String input = args[2].toLowerCase();
+            return arenaManager.getArenaNames(null).stream()
+                .filter(name -> name.toLowerCase().startsWith(input))
+                .sorted()
+                .toList();
+        }
+
+        if (args.length == 4 && "set".equalsIgnoreCase(args[1])) {
+            String arenaName = args[2];
+            String input = args[3].toLowerCase();
+            return snapshotManager.getSnapshots(arenaName).stream()
+                .map(Snapshot::getName)
+                .filter(name -> name.toLowerCase().startsWith(input))
+                .sorted()
+                .toList();
+        }
+
+        if (args.length == 5 && "set".equalsIgnoreCase(args[1])) {
+            String input = args[4].toLowerCase();
+            return List.of("60", "300", "600", "1800").stream()
+                .filter(value -> value.startsWith(input))
+                .toList();
+        }
+
+        return List.of();
+    }
+
+    private boolean canViewAutoRestore(@NotNull CommandSender sender) {
+        return sender.hasPermission("restoreit.autorestore.view") || canManageAutoRestore(sender);
+    }
+
+    private boolean canManageAutoRestore(@NotNull CommandSender sender) {
+        return sender.hasPermission("restoreit.autorestore.manage");
     }
 }

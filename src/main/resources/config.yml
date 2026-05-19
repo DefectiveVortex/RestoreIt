@@ -3,10 +3,10 @@
 # ======================================
 # 
 # RestoreIt - Efficient arena snapshot and restoration plugin
-# Version: 0.1.0-alpha.1
+# Version: 1.1.0
 # 
 # For support and documentation, visit:
-# https://github.com/RestoreIt/RestoreIt
+# https://github.com/DefectiveVortex/RestoreIt
 #
 
 # ======================================
@@ -79,6 +79,20 @@ messages:
   # Date format for timestamps
   # Uses Java SimpleDateFormat patterns
   date-format: "yyyy-MM-dd HH:mm:ss"
+
+# ======================================
+# Automatic Restore Settings
+# ======================================
+auto-restore:
+  # Master toggle for scheduled restores
+  enabled: false
+
+  # Example schedules:
+  # arenas:
+  #   duel:
+  #     snapshot: "round_start"
+  #     interval-seconds: 300
+  arenas: {}
 
 # ======================================
 # Advanced Settings

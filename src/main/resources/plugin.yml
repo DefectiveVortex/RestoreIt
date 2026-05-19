@@ -1,5 +1,5 @@
 name: RestoreIt
-version: '1.0'
+version: '1.1.0'
 description: Efficient arena snapshot and restoration plugin for Minecraft servers
 author: DefectiveVortex
 website: https://github.com/DefectiveVortex/RestoreIt
@@ -29,7 +29,8 @@ commands:
       Subcommands:
         arena create|delete|list|info [args...]
         snapshot <arena> <name> [description] - Create snapshot
-        restore <arena> <snapshot> - Restore snapshot (Phase 4)
+        restore <arena> <snapshot> - Restore snapshot
+        autorestore <list|set|remove|enable|disable> - Manage scheduled restores
         list [arena] - List snapshots
         info <arena> <snapshot> - Show snapshot info
         status - Show active operations
@@ -48,6 +49,7 @@ permissions:
       restoreit.admin: true
       restoreit.arena.*: true
       restoreit.snapshot.*: true
+      restoreit.autorestore.*: true
 
   # Basic usage permission
   restoreit.use:
@@ -61,6 +63,7 @@ permissions:
     children:
       restoreit.reload: true
       restoreit.debug: true
+      restoreit.autorestore.manage: true
 
   restoreit.reload:
     description: Allows reloading plugin configuration
@@ -141,3 +144,19 @@ permissions:
   restoreit.snapshot.info:
     description: Allows viewing snapshot information
     default: true
+
+  # Automatic restore permissions
+  restoreit.autorestore.*:
+    description: Grants all automatic restore permissions
+    default: op
+    children:
+      restoreit.autorestore.view: true
+      restoreit.autorestore.manage: true
+
+  restoreit.autorestore.view:
+    description: Allows viewing automatic restore schedules
+    default: true
+
+  restoreit.autorestore.manage:
+    description: Allows creating and editing automatic restore schedules
+    default: op

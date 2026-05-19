@@ -1,5 +1,6 @@
 package com.restoreit.config;
 
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -10,7 +11,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Logger;
 
 /**
@@ -36,6 +39,7 @@ public final class ConfigManager {
     private static final String SECTION_PERFORMANCE = "performance";
     private static final String SECTION_STORAGE = "storage";
     private static final String SECTION_MESSAGES = "messages";
+    private static final String SECTION_AUTO_RESTORE = "auto-restore";
     
     // Configuration keys
     private static final String KEY_DEBUG_MODE = SECTION_GENERAL + ".debug-mode";
@@ -55,6 +59,8 @@ public final class ConfigManager {
     
     private static final String KEY_PREFIX = SECTION_MESSAGES + ".prefix";
     private static final String KEY_DATE_FORMAT = SECTION_MESSAGES + ".date-format";
+    private static final String KEY_AUTO_RESTORE_ENABLED = SECTION_AUTO_RESTORE + ".enabled";
+    private static final String KEY_AUTO_RESTORE_ARENAS = SECTION_AUTO_RESTORE + ".arenas";
     
     /**
      * Create a new configuration manager
@@ -87,6 +93,8 @@ public final class ConfigManager {
             
             // Load configuration
             this.config = YamlConfiguration.loadConfiguration(configFile);
+            setDefaults();
+            ensureSectionsExist();
             
             // Validate configuration
             validateConfiguration();
@@ -158,7 +166,22 @@ public final class ConfigManager {
         config.addDefault(KEY_PREFIX, "§8[§bRestoreIt§8]§r ");
         config.addDefault(KEY_DATE_FORMAT, "yyyy-MM-dd HH:mm:ss");
         
+        // Auto-restore settings
+        config.addDefault(KEY_AUTO_RESTORE_ENABLED, false);
+
         config.options().copyDefaults(true);
+    }
+
+    /**
+     * Ensure nested sections exist so dynamic configuration can be stored safely.
+     */
+    private void ensureSectionsExist() {
+        if (!config.isConfigurationSection(SECTION_AUTO_RESTORE)) {
+            config.createSection(SECTION_AUTO_RESTORE);
+        }
+        if (!config.isConfigurationSection(KEY_AUTO_RESTORE_ARENAS)) {
+            config.createSection(KEY_AUTO_RESTORE_ARENAS);
+        }
     }
     
     /**
@@ -186,6 +209,8 @@ public final class ConfigManager {
         validateCompressionLevel();
         validateIntegerRange(KEY_CLEANUP_INTERVAL, 300, 86400, 
             "Cleanup interval must be between 300 and 86400 seconds");
+
+        validateAutoRestoreEntries();
         
         // Validate storage type
         String storageType = config.getString(KEY_STORAGE_TYPE, "file");
@@ -195,6 +220,34 @@ public final class ConfigManager {
         }
         
         logger.info("Configuration validation completed");
+    }
+
+    /**
+     * Validate configured auto-restore entries.
+     */
+    private void validateAutoRestoreEntries() {
+        ConfigurationSection arenasSection = config.getConfigurationSection(KEY_AUTO_RESTORE_ARENAS);
+        if (arenasSection == null) {
+            return;
+        }
+
+        for (String arenaName : List.copyOf(arenasSection.getKeys(false))) {
+            String basePath = KEY_AUTO_RESTORE_ARENAS + "." + arenaName;
+            String snapshotName = config.getString(basePath + ".snapshot", "").trim();
+            int intervalSeconds = config.getInt(basePath + ".interval-seconds", 0);
+
+            if (snapshotName.isEmpty()) {
+                logger.warning("Auto-restore entry for arena '" + arenaName + "' is missing a snapshot name and will be removed");
+                config.set(basePath, null);
+                continue;
+            }
+
+            if (intervalSeconds < 30 || intervalSeconds > 86400) {
+                logger.warning("Auto-restore interval for arena '" + arenaName + "' must be between 30 and 86400 seconds (was: " + intervalSeconds + ")");
+                config.set(basePath + ".interval-seconds", 300);
+                logger.info("Set auto-restore interval for arena '" + arenaName + "' to default value: 300");
+            }
+        }
     }
     
     /**
@@ -300,6 +353,65 @@ public final class ConfigManager {
     public String getDateFormat() {
         return config.getString(KEY_DATE_FORMAT, "yyyy-MM-dd HH:mm:ss");
     }
+
+    public boolean isAutoRestoreEnabled() {
+        return config.getBoolean(KEY_AUTO_RESTORE_ENABLED, false);
+    }
+
+    public void setAutoRestoreEnabled(boolean enabled) {
+        config.set(KEY_AUTO_RESTORE_ENABLED, enabled);
+        saveConfig();
+    }
+
+    @NotNull
+    public Map<String, AutoRestoreEntry> getAutoRestoreEntries() {
+        ConfigurationSection arenasSection = config.getConfigurationSection(KEY_AUTO_RESTORE_ARENAS);
+        if (arenasSection == null) {
+            return Map.of();
+        }
+
+        Map<String, AutoRestoreEntry> entries = new LinkedHashMap<>();
+        for (String arenaName : arenasSection.getKeys(false)) {
+            String basePath = KEY_AUTO_RESTORE_ARENAS + "." + arenaName;
+            String snapshotName = config.getString(basePath + ".snapshot", "").trim();
+            int intervalSeconds = config.getInt(basePath + ".interval-seconds", 0);
+
+            if (!snapshotName.isEmpty() && intervalSeconds >= 30 && intervalSeconds <= 86400) {
+                entries.put(arenaName.toLowerCase(), new AutoRestoreEntry(arenaName, snapshotName, intervalSeconds));
+            }
+        }
+
+        return Map.copyOf(entries);
+    }
+
+    public void setAutoRestoreEntry(@NotNull String arenaName, @NotNull String snapshotName, int intervalSeconds) {
+        String normalizedArenaName = arenaName.toLowerCase();
+        String basePath = KEY_AUTO_RESTORE_ARENAS + "." + normalizedArenaName;
+
+        removeAutoRestoreEntry(arenaName);
+
+        config.set(basePath + ".snapshot", snapshotName);
+        config.set(basePath + ".interval-seconds", intervalSeconds);
+        config.set(KEY_AUTO_RESTORE_ENABLED, true);
+        saveConfig();
+    }
+
+    public boolean removeAutoRestoreEntry(@NotNull String arenaName) {
+        ConfigurationSection arenasSection = config.getConfigurationSection(KEY_AUTO_RESTORE_ARENAS);
+        if (arenasSection == null) {
+            return false;
+        }
+
+        for (String configuredArenaName : arenasSection.getKeys(false)) {
+            if (configuredArenaName.equalsIgnoreCase(arenaName)) {
+                config.set(KEY_AUTO_RESTORE_ARENAS + "." + configuredArenaName, null);
+                saveConfig();
+                return true;
+            }
+        }
+
+        return false;
+    }
     
     /**
      * Get the underlying FileConfiguration for advanced access
@@ -309,5 +421,34 @@ public final class ConfigManager {
     @NotNull
     public FileConfiguration getConfig() {
         return config;
+    }
+
+    /**
+     * Auto-restore configuration entry.
+     */
+    public static final class AutoRestoreEntry {
+        private final String arenaName;
+        private final String snapshotName;
+        private final int intervalSeconds;
+
+        public AutoRestoreEntry(@NotNull String arenaName, @NotNull String snapshotName, int intervalSeconds) {
+            this.arenaName = arenaName;
+            this.snapshotName = snapshotName;
+            this.intervalSeconds = intervalSeconds;
+        }
+
+        @NotNull
+        public String getArenaName() {
+            return arenaName;
+        }
+
+        @NotNull
+        public String getSnapshotName() {
+            return snapshotName;
+        }
+
+        public int getIntervalSeconds() {
+            return intervalSeconds;
+        }
     }
 }
