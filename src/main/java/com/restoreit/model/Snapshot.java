@@ -9,11 +9,6 @@ import java.util.*;
 /**
  * Snapshot data model representing a captured state of an arena
  * 
- * Phase 3 requirement: "Snapshot metadata - timestamps, creators, descriptions"
- * Following development rules:
- * - "Immutable objects where possible to reduce complexity and bugs"
- * - "Define core data structures" (Data Model responsibility)
- * 
  * @author DefectiveVortex
  * @since 1.0
  */
@@ -506,7 +501,10 @@ public final class Snapshot {
          */
         @NotNull
         private String generateFileName(@NotNull String arenaName, @NotNull String snapshotName) {
-            return arenaName.toLowerCase() + "_" + snapshotName.toLowerCase() + ".schem";
+            // One folder per arena. 1.1.0 used "<arena>_<snapshot>.schem", where arena "a_b" +
+            // snapshot "c" and arena "a" + snapshot "b_c" shared a file. Old snapshots keep the
+            // file name stored in snapshots.yml, so they still load.
+            return arenaName.toLowerCase() + "/" + snapshotName.toLowerCase() + ".schem";
         }
     }
 }

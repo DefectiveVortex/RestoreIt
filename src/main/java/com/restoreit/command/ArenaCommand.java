@@ -1,7 +1,12 @@
 package com.restoreit.command;
 
+import com.restoreit.config.ConfigManager;
 import com.restoreit.core.ArenaManager;
+import com.restoreit.core.AutoRestoreManager;
+import com.restoreit.core.RestoreManager;
+import com.restoreit.core.SnapshotManager;
 import com.restoreit.model.Arena;
+import com.restoreit.model.ArenaRegion;
 import com.restoreit.util.MessageManager;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -22,17 +27,16 @@ import java.util.Map;
 /**
  * Arena command handler for managing arenas
  * 
- * Following development plan Phase 2 requirement: "Basic arena listing and information commands"
- * Following development rules:
- * - "Parse and validate user commands" (Command Layer responsibility)
- * - "Route commands to appropriate managers" (Command Layer responsibility)
- * 
  * @author DefectiveVortex
  * @since 1.0
  */
 public final class ArenaCommand implements CommandExecutor, TabCompleter {
     
     private final ArenaManager arenaManager;
+    private final SnapshotManager snapshotManager;
+    private final RestoreManager restoreManager;
+    private final AutoRestoreManager autoRestoreManager;
+    private final ConfigManager configManager;
     private final MessageManager messageManager;
     
     /**
@@ -40,11 +44,21 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
      * 
      * @param plugin The plugin instance
      * @param arenaManager The arena manager
+     * @param snapshotManager Used for snapshot counts and to delete an arena's snapshots with it
+     * @param restoreManager Used to refuse deleting an arena mid-restore
+     * @param autoRestoreManager Reloaded when a deleted arena had a schedule
+     * @param configManager Holds the auto-restore schedules
      * @param messageManager The message manager
      */
     public ArenaCommand(@NotNull JavaPlugin plugin, @NotNull ArenaManager arenaManager,
+                       @NotNull SnapshotManager snapshotManager, @NotNull RestoreManager restoreManager,
+                       @NotNull AutoRestoreManager autoRestoreManager, @NotNull ConfigManager configManager,
                        @NotNull MessageManager messageManager) {
         this.arenaManager = arenaManager;
+        this.snapshotManager = snapshotManager;
+        this.restoreManager = restoreManager;
+        this.autoRestoreManager = autoRestoreManager;
+        this.configManager = configManager;
         this.messageManager = messageManager;
     }
     
@@ -110,35 +124,35 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(messageManager.getPrefixedComponent().append(header));
         
         if (sender.hasPermission("restoreit.arena.create")) {
-            sender.sendMessage(Component.text("  /arena create <name>", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit arena create <name>", NamedTextColor.YELLOW)
                 .append(Component.text(" - Create arena from WorldEdit selection", NamedTextColor.GRAY)));
         }
         
         if (sender.hasPermission("restoreit.arena.delete")) {
-            sender.sendMessage(Component.text("  /arena delete <name>", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit arena delete <name>", NamedTextColor.YELLOW)
                 .append(Component.text(" - Delete an arena", NamedTextColor.GRAY)));
         }
         
         if (sender.hasPermission("restoreit.arena.list")) {
-            sender.sendMessage(Component.text("  /arena list [pattern]", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit arena list [filter]", NamedTextColor.YELLOW)
                 .append(Component.text(" - List all arenas", NamedTextColor.GRAY)));
         }
         
         if (sender.hasPermission("restoreit.arena.info")) {
-            sender.sendMessage(Component.text("  /arena info <name>", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit arena info <name>", NamedTextColor.YELLOW)
                 .append(Component.text(" - Show arena information", NamedTextColor.GRAY)));
         }
         
         if (sender.hasPermission("restoreit.arena.create")) {
-            sender.sendMessage(Component.text("  /arena validate <name>", NamedTextColor.YELLOW)
-                .append(Component.text(" - Validate arena creation", NamedTextColor.GRAY)));
+            sender.sendMessage(Component.text("  /restoreit arena validate <name>", NamedTextColor.YELLOW)
+                .append(Component.text(" - Check your selection before creating", NamedTextColor.GRAY)));
         }
         
         if (sender.hasPermission("restoreit.arena.list")) {
-            sender.sendMessage(Component.text("  /arena near [radius]", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit arena near [radius]", NamedTextColor.YELLOW)
                 .append(Component.text(" - Find nearby arenas", NamedTextColor.GRAY)));
             
-            sender.sendMessage(Component.text("  /arena stats", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit arena stats", NamedTextColor.YELLOW)
                 .append(Component.text(" - Show arena statistics", NamedTextColor.GRAY)));
         }
     }
@@ -162,32 +176,33 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
         }
         
         if (args.length < 2) {
-            messageManager.sendError(sender, "Usage: /arena create <name>");
+            messageManager.sendError(sender, "Usage: /restoreit arena create <name>");
             return true;
         }
         
         String arenaName = args[1];
-        
-        // Validate arena name
-        if (arenaName.trim().isEmpty()) {
-            messageManager.sendError(sender, "Arena name cannot be empty!");
-            return true;
-        }
         
         if (arenaManager.arenaExists(arenaName)) {
             messageManager.sendMessage(sender, MessageManager.ARENA_ALREADY_EXISTS, arenaName);
             return true;
         }
         
-        // Create arena
-        Arena arena = arenaManager.createArena(arenaName, player);
+        Arena arena;
+        try {
+            arena = arenaManager.createArena(arenaName, player);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            messageManager.sendError(sender, "Could not create arena: " + e.getMessage());
+            return true;
+        }
         
-        if (arena != null) {
-            String message = messageManager.getRawMessage(MessageManager.ARENA_CREATED, arenaName);
-            messageManager.sendSuccess(sender, message);
-            
-        } else {
-            messageManager.sendError(sender, "Failed to create arena. Check your WorldEdit selection!");
+        messageManager.sendSuccess(sender, messageManager.getRawMessage(MessageManager.ARENA_CREATED, arena.getName()));
+        messageManager.sendInfo(sender, arena.getRegion().getSizeString() + " (" +
+            String.format("%,d", arena.getBlockCount()) + " blocks). Next: /restoreit snapshot " + arena.getName() + " <name>");
+        
+        List<String> overlapping = arenaManager.findOverlappingArenas(arena.getRegion(), arena.getName());
+        if (!overlapping.isEmpty()) {
+            messageManager.sendWarning(sender, "Overlaps " + String.join(", ", overlapping) +
+                ": restoring one will also overwrite the shared blocks of the other.");
         }
         
         return true;
@@ -207,26 +222,34 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
         }
         
         if (args.length < 2) {
-            messageManager.sendError(sender, "Usage: /arena delete <name>");
+            messageManager.sendError(sender, "Usage: /restoreit arena delete <name>");
             return true;
         }
         
-        String arenaName = args[1];
-        
-        if (!arenaManager.arenaExists(arenaName)) {
-            messageManager.sendMessage(sender, MessageManager.ARENA_NOT_FOUND, arenaName);
+        Arena arena = arenaManager.getArena(args[1]);
+        if (arena == null) {
+            messageManager.sendMessage(sender, MessageManager.ARENA_NOT_FOUND, args[1]);
             return true;
         }
         
-        boolean deleted = arenaManager.deleteArena(arenaName);
-        
-        if (deleted) {
-            messageManager.sendMessage(sender, MessageManager.ARENA_DELETED, arenaName);
-            
-        } else {
-            messageManager.sendError(sender, "Failed to delete arena '" + arenaName + "'");
+        if (restoreManager.isArenaBeingRestored(arena)) {
+            messageManager.sendError(sender, "Arena '" + arena.getName() + "' is being restored right now; try again in a moment.");
+            return true;
         }
         
+        if (!arenaManager.deleteArena(arena.getName())) {
+            messageManager.sendError(sender, "Failed to delete arena '" + arena.getName() + "'");
+            return true;
+        }
+        
+        // Snapshots and schedules belong to the arena. Leaving them behind meant a new arena with
+        // the same name inherited them, and restoring pasted the old build into the new area.
+        snapshotManager.deleteSnapshotsForArena(arena.getName());
+        if (configManager.removeAutoRestoreEntry(arena.getName())) {
+            autoRestoreManager.reloadSchedules();
+        }
+        
+        messageManager.sendMessage(sender, MessageManager.ARENA_DELETED, arena.getName());
         return true;
     }
     
@@ -246,7 +269,7 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
         Collection<Arena> arenas = arenaManager.getAllArenas();
         
         if (arenas.isEmpty()) {
-            messageManager.sendInfo(sender, "No arenas found. Create one with /arena create <name>");
+            messageManager.sendInfo(sender, "No arenas yet. Select an area with WorldEdit, then /restoreit arena create <name>");
             return true;
         }
         
@@ -268,7 +291,7 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
             if (arena != null) {
                 Component arenaInfo = messageManager.createClickableComponent(
                     arena.getName(),
-                    "/arena info " + arena.getName(),
+                    "/restoreit arena info " + arena.getName(),
                     "Click to view arena info"
                 );
                 
@@ -277,7 +300,7 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
                     .append(Component.text(" (", NamedTextColor.GRAY))
                     .append(Component.text(arena.getBlockCount() + " blocks", NamedTextColor.WHITE))
                     .append(Component.text(", ", NamedTextColor.GRAY))
-                    .append(Component.text(arena.getSnapshotCount() + " snapshots", NamedTextColor.WHITE))
+                    .append(Component.text(snapshotManager.getSnapshotCount(arena.getName()) + " snapshots", NamedTextColor.WHITE))
                     .append(Component.text(")", NamedTextColor.GRAY));
                 
                 sender.sendMessage(entry);
@@ -301,7 +324,7 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
         }
         
         if (args.length < 2) {
-            messageManager.sendError(sender, "Usage: /arena info <name>");
+            messageManager.sendError(sender, "Usage: /restoreit arena info <name>");
             return true;
         }
         
@@ -336,14 +359,13 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
             .append(Component.text(arena.getCreatedBy(), NamedTextColor.WHITE)));
         
         sender.sendMessage(Component.text("  Snapshots: ", NamedTextColor.GRAY)
-            .append(Component.text(arena.getSnapshotCount() + "", NamedTextColor.WHITE)));
+            .append(Component.text(snapshotManager.getSnapshotCount(arena.getName()) + "", NamedTextColor.WHITE)));
         
         return true;
     }
     
     /**
      * Handle arena validate command
-     * Phase 2 requirement: Enhanced validation
      * 
      * @param sender The command sender
      * @param args Command arguments
@@ -355,27 +377,41 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         
-        if (!(sender instanceof Player)) {
+        if (!(sender instanceof Player player)) {
             messageManager.sendMessage(sender, MessageManager.PLAYER_ONLY);
             return true;
         }
         
         if (args.length < 2) {
-            messageManager.sendError(sender, "Usage: /arena validate <name>");
+            messageManager.sendError(sender, "Usage: /restoreit arena validate <name>");
             return true;
         }
         
-        // This is a placeholder - in a full implementation, you'd get the player's
-        // WorldEdit selection and validate it
-        messageManager.sendInfo(sender, "Arena validation feature coming soon!");
-        messageManager.sendInfo(sender, "Use /arena create <name> to create an arena with built-in validation.");
+        ArenaRegion region = arenaManager.getSelectionRegion(player);
+        if (region == null) {
+            messageManager.sendError(sender, "No WorldEdit selection. Use //wand, or //pos1 and //pos2.");
+            return true;
+        }
         
+        messageManager.sendInfo(sender, "Selection: " + region.getSizeString() + " (" +
+            String.format("%,d", region.getVolume()) + " blocks) in " + region.getWorldName());
+        
+        ArenaManager.ValidationResult result = arenaManager.validateArenaCreation(args[1], region);
+        if (result.isSuccess()) {
+            messageManager.sendSuccess(sender, "OK: /restoreit arena create " + args[1] + " will work.");
+        } else {
+            messageManager.sendError(sender, result.getErrorMessage());
+        }
+        
+        List<String> overlapping = arenaManager.findOverlappingArenas(region, null);
+        if (!overlapping.isEmpty()) {
+            messageManager.sendWarning(sender, "It would overlap " + String.join(", ", overlapping) + ".");
+        }
         return true;
     }
     
     /**
      * Handle arena near command
-     * Phase 2 requirement: Enhanced arena discovery
      * 
      * @param sender The command sender
      * @param args Command arguments
@@ -435,7 +471,7 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
             
             Component arenaInfo = messageManager.createClickableComponent(
                 arena.getName(),
-                "/arena info " + arena.getName(),
+                "/restoreit arena info " + arena.getName(),
                 "Click to view arena info"
             );
             
@@ -452,7 +488,6 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
     
     /**
      * Handle arena stats command
-     * Phase 2 requirement: Arena management information
      * 
      * @param sender The command sender
      * @param args Command arguments
@@ -477,7 +512,7 @@ public final class ArenaCommand implements CommandExecutor, TabCompleter {
             .append(Component.text(String.format("%,d", stats.getTotalBlocks()), NamedTextColor.WHITE)));
         
         sender.sendMessage(Component.text("  Total Snapshots: ", NamedTextColor.GRAY)
-            .append(Component.text(stats.getTotalSnapshots() + "", NamedTextColor.WHITE)));
+            .append(Component.text(snapshotManager.getTotalSnapshotCount() + "", NamedTextColor.WHITE)));
         
         if (!stats.getArenasByWorld().isEmpty()) {
             sender.sendMessage(Component.text("  Arenas by World:", NamedTextColor.GRAY));

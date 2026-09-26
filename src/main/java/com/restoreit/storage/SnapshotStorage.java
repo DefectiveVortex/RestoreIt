@@ -20,11 +20,6 @@ import java.util.logging.Logger;
 /**
  * Persistent storage handler for snapshots
  * 
- * Phase 3 requirement: "Compression & Storage - Optimized snapshot file management"
- * Following development rules:
- * - "Single Responsibility: Each class should have one clear responsibility"
- * - "Immutable objects reduce bugs" (Snapshot objects remain immutable)
- * 
  * @author DefectiveVortex
  * @since 1.0
  */
@@ -66,7 +61,7 @@ public final class SnapshotStorage {
      * @return Map of arena name (lowercase) -> snapshot name (lowercase) -> Snapshot objects
      */
     @NotNull
-    public Map<String, Map<String, Snapshot>> loadSnapshots() {
+    public synchronized Map<String, Map<String, Snapshot>> loadSnapshots() {
         Map<String, Map<String, Snapshot>> snapshots = new HashMap<>();
         
         if (!snapshotsFile.exists()) {
@@ -121,7 +116,7 @@ public final class SnapshotStorage {
      * @param snapshots Map of snapshots to save
      * @return true if saved successfully
      */
-    public boolean saveSnapshots(@NotNull Map<String, Map<String, Snapshot>> snapshots) {
+    public synchronized boolean saveSnapshots(@NotNull Map<String, Map<String, Snapshot>> snapshots) {
         try {
             YamlConfiguration config = new YamlConfiguration();
             
@@ -148,7 +143,7 @@ public final class SnapshotStorage {
      * @param snapshot The snapshot to save
      * @return true if saved successfully
      */
-    public boolean saveSnapshot(@NotNull Snapshot snapshot) {
+    public synchronized boolean saveSnapshot(@NotNull Snapshot snapshot) {
         try {
             YamlConfiguration config;
             
@@ -177,7 +172,7 @@ public final class SnapshotStorage {
      * @param snapshot The snapshot to delete
      * @return true if deleted successfully
      */
-    public boolean deleteSnapshot(@NotNull Snapshot snapshot) {
+    public synchronized boolean deleteSnapshot(@NotNull Snapshot snapshot) {
         try {
             boolean configDeleted = false;
             boolean fileDeleted = false;
@@ -208,6 +203,14 @@ public final class SnapshotStorage {
                 if (!fileDeleted) {
                     logger.warning("Failed to delete snapshot file: " + snapshotFile.getAbsolutePath());
                 }
+                // Drop the arena's folder once its last snapshot is gone (no-op for 1.1.0 flat files)
+                File parent = snapshotFile.getParentFile();
+                if (!parent.equals(snapshotsDir)) {
+                    String[] left = parent.list();
+                    if (left != null && left.length == 0) {
+                        parent.delete();
+                    }
+                }
             }
             
             
@@ -228,7 +231,12 @@ public final class SnapshotStorage {
      */
     @NotNull
     public File getSnapshotFile(@NotNull Snapshot snapshot) {
-        return new File(snapshotsDir, snapshot.getFileName());
+        File file = new File(snapshotsDir, snapshot.getFileName());
+        // snapshots.yml is editable by hand; never follow a file_name out of the snapshots folder
+        if (!file.toPath().normalize().startsWith(snapshotsDir.toPath().normalize())) {
+            throw new IllegalArgumentException("Snapshot file is outside the snapshots folder: " + snapshot.getFileName());
+        }
+        return file;
     }
     
     /**

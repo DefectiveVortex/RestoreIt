@@ -5,6 +5,7 @@ import com.restoreit.integration.WorldEditIntegration;
 import com.restoreit.model.Arena;
 import com.restoreit.model.ArenaRegion;
 import com.restoreit.storage.ArenaStorage;
+import com.restoreit.util.Names;
 import com.sk89q.worldedit.math.BlockVector3;
 import com.sk89q.worldedit.regions.Region;
 import org.bukkit.entity.Player;
@@ -19,16 +20,6 @@ import java.util.logging.Logger;
 
 /**
  * Arena manager for creating, deleting, and managing arena definitions
- * 
- * Following development plan Phase 2 requirements:
- * - Arena creation and deletion functionality
- * - Region validation using WorldEdit selections
- * - Arena persistence system
- * - Basic arena listing and information commands
- * 
- * Following development rules:
- * - "Single Responsibility: Each class should have one clear responsibility"
- * - "Avoid the use of static methods unless absolutely necessary (favor dependency injection)"
  * 
  * @author DefectiveVortex
  * @since 1.0
@@ -68,68 +59,61 @@ public final class ArenaManager {
     }
     
     /**
-     * Create a new arena from a player's WorldEdit selection
-     * Phase 2 requirement: Arena creation functionality
-     * 
-     * @param name The arena name (must be unique)
-     * @param player The player creating the arena
-     * @return The created arena, or null if creation failed
+     * Create an arena from the player's current WorldEdit selection.
+     *
+     * @param name The arena name
+     * @param player The player whose selection to use
+     * @return the new arena
+     * @throws IllegalArgumentException with a message fit to show the player when the name or selection is not usable
+     */
+    @NotNull
+    public Arena createArena(@NotNull String name, @NotNull Player player) {
+        if (!Names.isValid(name)) {
+            throw new IllegalArgumentException("Arena names may contain " + Names.RULE);
+        }
+        if (arenas.containsKey(name.toLowerCase())) {
+            throw new IllegalArgumentException("Arena '" + name + "' already exists");
+        }
+
+        Region selection = worldEditIntegration.getPlayerSelection(player);
+        if (selection == null) {
+            throw new IllegalArgumentException("Make a WorldEdit selection first (//wand, or //pos1 and //pos2)");
+        }
+
+        ArenaRegion arenaRegion = convertToArenaRegion(selection, player.getWorld().getName());
+        long volume = arenaRegion.getVolume();
+        long maxSize = configManager.getMaxArenaSize();
+        if (volume > maxSize) {
+            throw new IllegalArgumentException(String.format("Selection is %,d blocks; the limit is %,d (performance.max-arena-size)", volume, maxSize));
+        }
+
+        Arena arena = Arena.builder(name)
+            .world(player.getWorld())
+            .region(arenaRegion)
+            .createdBy(player.getName())
+            .createdAt(LocalDateTime.now())
+            .build();
+
+        if (!arenaStorage.saveArena(arena)) {
+            throw new IllegalStateException("Could not write arenas.yml, see the console");
+        }
+        storeArena(arena);
+        return arena;
+    }
+
+    /**
+     * Describe the player's selection as a would-be arena, without creating anything.
+     *
+     * @return the region, or null when the player has no selection
      */
     @Nullable
-    public Arena createArena(@NotNull String name, @NotNull Player player) {
-        try {
-            // Validate input
-            if (name.trim().isEmpty()) {
-                logger.warning("Arena name cannot be empty");
-                return null;
-            }
-            
-            // Check if arena already exists
-            if (arenas.containsKey(name.toLowerCase())) {
-                return null;
-            }
-            
-            // Get player's WorldEdit selection
-            Region selection = worldEditIntegration.getPlayerSelection(player);
-            if (selection == null) {
-                logger.info("Player " + player.getName() + " has no WorldEdit selection");
-                return null;
-            }
-            
-            // Validate selection
-            if (!isValidSelection(selection)) {
-                return null;
-            }
-            
-            // Convert WorldEdit region to ArenaRegion
-            ArenaRegion arenaRegion = convertToArenaRegion(selection, player.getWorld().getName());
-            
-            // Create arena
-            Arena arena = Arena.builder(name)
-                .world(player.getWorld())
-                .region(arenaRegion)
-                .createdBy(player.getName())
-                .createdAt(LocalDateTime.now())
-                .build();
-            
-            // Store arena
-            storeArena(arena);
-            
-            // Save to persistent storage
-            arenaStorage.saveArena(arena);
-            
-            return arena;
-            
-        } catch (Exception e) {
-            logger.severe("Failed to create arena '" + name + "': " + e.getMessage());
-            e.printStackTrace();
-            return null;
-        }
+    public ArenaRegion getSelectionRegion(@NotNull Player player) {
+        Region selection = worldEditIntegration.getPlayerSelection(player);
+        return selection == null ? null : convertToArenaRegion(selection, player.getWorld().getName());
     }
     
     /**
      * Delete an existing arena
-     * Phase 2 requirement: Arena deletion functionality
      * 
      * @param name The arena name to delete
      * @return true if the arena was deleted successfully
@@ -144,11 +128,11 @@ public final class ArenaManager {
                 return false;
             }
             
-            // Remove from storage
             removeArena(arena);
-            
-            // Delete from persistent storage
-            arenaStorage.deleteArena(name);
+
+            // Use the stored name: "/ri arena delete duel" for an arena saved as "Duel" used to
+            // leave it in arenas.yml, and it came back on the next restart.
+            arenaStorage.deleteArena(arena.getName());
             
             logger.info("Arena '" + name + "' deleted successfully");
             return true;
@@ -183,7 +167,6 @@ public final class ArenaManager {
     
     /**
      * Get all arenas
-     * Phase 2 requirement: Basic arena listing
      * 
      * @return Collection of all arenas
      */
@@ -225,7 +208,7 @@ public final class ArenaManager {
     @NotNull
     public List<String> getArenaNames(@Nullable String pattern) {
         if (pattern == null || pattern.trim().isEmpty()) {
-            return new ArrayList<>(arenas.keySet());
+            return arenas.keySet().stream().sorted().toList();
         }
         
         String lowerPattern = pattern.toLowerCase();
@@ -233,42 +216,6 @@ public final class ArenaManager {
             .filter(name -> name.contains(lowerPattern))
             .sorted()
             .toList();
-    }
-    
-    /**
-     * Validate a WorldEdit selection for arena creation
-     * Phase 2 requirement: Region validation using WorldEdit selections
-     * 
-     * @param selection The WorldEdit selection
-     * @return true if the selection is valid for arena creation
-     */
-    private boolean isValidSelection(@NotNull Region selection) {
-        // Check if WorldEdit integration is available
-        if (!worldEditIntegration.isAvailable()) {
-            logger.warning("WorldEdit integration not available for selection validation");
-            return false;
-        }
-        
-        // Validate using WorldEdit integration
-        long maxSize = configManager.getMaxArenaSize();
-        if (!worldEditIntegration.isValidArenaRegion(selection, maxSize)) {
-            logger.info("Selection failed arena region validation");
-            return false;
-        }
-        
-        // Additional validation can be added here
-        long volume = selection.getVolume();
-        if (volume < 1) {
-            logger.info("Selection is too small: " + volume + " blocks");
-            return false;
-        }
-        
-        if (volume > maxSize) {
-            logger.info("Selection is too large: " + volume + " blocks (max: " + maxSize + ")");
-            return false;
-        }
-        
-        return true;
     }
     
     /**
@@ -285,8 +232,8 @@ public final class ArenaManager {
         
         return new ArenaRegion(
             worldName,
-            min.getX(), min.getY(), min.getZ(),
-            max.getX(), max.getY(), max.getZ()
+            min.x(), min.y(), min.z(),
+            max.x(), max.y(), max.z()
         );
     }
     
@@ -372,7 +319,6 @@ public final class ArenaManager {
     
     /**
      * Load arenas from persistent storage
-     * Phase 2 requirement: Arena persistence system
      */
     private void loadArenasFromStorage() {
         try {
@@ -407,7 +353,6 @@ public final class ArenaManager {
     
     /**
      * Check for arena overlaps
-     * Phase 2 requirement: Arena validation including overlap detection
      * 
      * @param newRegion The region to check for overlaps
      * @param excludeArena Arena to exclude from overlap check (null to check all)
@@ -437,7 +382,6 @@ public final class ArenaManager {
     
     /**
      * Validate that an arena can be created at the given region
-     * Phase 2 requirement: Enhanced region validation
      * 
      * @param name The arena name
      * @param region The region to validate
@@ -445,9 +389,8 @@ public final class ArenaManager {
      */
     @NotNull
     public ValidationResult validateArenaCreation(@NotNull String name, @NotNull ArenaRegion region) {
-        // Check name validity
-        if (name.trim().isEmpty()) {
-            return ValidationResult.error("Arena name cannot be empty");
+        if (!Names.isValid(name)) {
+            return ValidationResult.error("Arena names may contain " + Names.RULE);
         }
         
         if (arenaExists(name)) {
@@ -466,12 +409,7 @@ public final class ArenaManager {
             return ValidationResult.error("Arena region is too large: " + volume + " blocks (max: " + maxSize + ")");
         }
         
-        // Check for overlaps
-        List<String> overlapping = findOverlappingArenas(region, null);
-        if (!overlapping.isEmpty()) {
-            return ValidationResult.error("Arena would overlap with existing arenas: " + String.join(", ", overlapping));
-        }
-        
+        // Overlapping another arena is allowed (nested arenas are a real use); callers warn about it
         return ValidationResult.success();
     }
     

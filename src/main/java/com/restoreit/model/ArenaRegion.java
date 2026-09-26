@@ -8,9 +8,6 @@ import java.util.Objects;
  * Represents a cuboid region for an arena
  * 
  * This class defines the 3D boundaries of an arena using minimum and maximum coordinates.
- * Following development rules:
- * - "Immutable objects where possible to reduce complexity and bugs"
- * - "Define core data structures" (Data Model responsibility)
  * 
  * @author DefectiveVortex
  * @since 1.0

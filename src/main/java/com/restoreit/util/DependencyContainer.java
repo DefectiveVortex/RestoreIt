@@ -11,7 +11,6 @@ import java.util.logging.Logger;
 /**
  * Dependency injection container for RestoreIt plugin
  * 
- * Following development rule: "Avoid the use of static methods unless absolutely necessary (favor dependency injection)"
  * This container manages all plugin dependencies and their lifecycle.
  * 
  * @author DefectiveVortex
@@ -189,7 +188,6 @@ public final class DependencyContainer {
     /**
      * Clean up the container and all dependencies
      * 
-     * Following development rule: "Properly manage and dispose of resources"
      * This method should be called during plugin shutdown.
      */
     public void cleanup() {

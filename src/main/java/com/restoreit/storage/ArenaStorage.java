@@ -21,11 +21,6 @@ import java.util.logging.Logger;
 /**
  * Persistent storage handler for arenas
  * 
- * Phase 2 requirement: "Arena persistence system"
- * Following development rules:
- * - "Single Responsibility: Each class should have one clear responsibility"
- * - "Immutable objects reduce bugs" (Arena objects remain immutable)
- * 
  * @author DefectiveVortex
  * @since 1.0
  */
@@ -58,7 +53,7 @@ public final class ArenaStorage {
      * @return Map of arena name (lowercase) to Arena objects
      */
     @NotNull
-    public Map<String, Arena> loadArenas() {
+    public synchronized Map<String, Arena> loadArenas() {
         Map<String, Arena> arenas = new HashMap<>();
         
         if (!arenasFile.exists()) {
@@ -102,7 +97,7 @@ public final class ArenaStorage {
      * @param arenas Collection of arenas to save
      * @return true if saved successfully
      */
-    public boolean saveArenas(@NotNull Collection<Arena> arenas) {
+    public synchronized boolean saveArenas(@NotNull Collection<Arena> arenas) {
         try {
             YamlConfiguration config = new YamlConfiguration();
             
@@ -127,7 +122,7 @@ public final class ArenaStorage {
      * @param arena The arena to save
      * @return true if saved successfully
      */
-    public boolean saveArena(@NotNull Arena arena) {
+    public synchronized boolean saveArena(@NotNull Arena arena) {
         try {
             YamlConfiguration config;
             
@@ -156,7 +151,7 @@ public final class ArenaStorage {
      * @param arenaName The arena name to delete
      * @return true if deleted successfully
      */
-    public boolean deleteArena(@NotNull String arenaName) {
+    public synchronized boolean deleteArena(@NotNull String arenaName) {
         try {
             if (!arenasFile.exists()) {
                 return true; // Nothing to delete
@@ -165,11 +160,14 @@ public final class ArenaStorage {
             YamlConfiguration config = YamlConfiguration.loadConfiguration(arenasFile);
             ConfigurationSection arenasSection = config.getConfigurationSection("arenas");
             
-            if (arenasSection != null && arenasSection.contains(arenaName)) {
-                arenasSection.set(arenaName, null);
-                config.save(arenasFile);
-                
-                return true;
+            if (arenasSection != null) {
+                for (String key : arenasSection.getKeys(false)) {
+                    if (key.equalsIgnoreCase(arenaName)) {
+                        arenasSection.set(key, null);
+                        config.save(arenasFile);
+                        return true;
+                    }
+                }
             }
             
             return false; // Arena not found

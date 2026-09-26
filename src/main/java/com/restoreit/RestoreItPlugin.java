@@ -21,7 +21,7 @@ import org.jetbrains.annotations.NotNull;
  * using WorldEdit integration and Paper API optimizations.
  * 
  * @author DefectiveVortex
- * @version 1.1.0
+ * @version 1.2.0
  * @since 1.0
  */
 public final class RestoreItPlugin extends JavaPlugin {
@@ -39,29 +39,23 @@ public final class RestoreItPlugin extends JavaPlugin {
 
     /**
      * Plugin enable method - main initialization
-     * Following development plan Phase 1 requirements
      */
     @Override
     public void onEnable() {
         long startTime = System.currentTimeMillis();
         
         try {
-            // Initialize dependency injection container (following dev rule: favor DI over static methods)
+            // Initialize dependency injection container
             this.container = new DependencyContainer(this);
             
-            // Phase 1: Core plugin framework with dependency injection
             initializeCore();
             
-            // Phase 1: Configuration management implementation
             initializeConfiguration();
             
-            // Phase 1: WorldEdit integration layer
             initializeWorldEdit();
             
-            // Phase 1: Basic command registration system
             initializeCommands();
             
-            // Phase 1: Initial test framework setup (logging infrastructure)
             setupLogging();
             
             long enableTime = System.currentTimeMillis() - startTime;
@@ -85,7 +79,6 @@ public final class RestoreItPlugin extends JavaPlugin {
 
     /**
      * Plugin disable method - cleanup resources
-     * Following development plan requirements for proper resource management
      */
     @Override
     public void onDisable() {
@@ -98,11 +91,14 @@ public final class RestoreItPlugin extends JavaPlugin {
             if (restoreManager != null) {
                 restoreManager.shutdown();
             }
-            
-            // Save any pending data
-            if (configManager != null) {
-                configManager.saveConfig();
+
+            // Finish writing snapshots that are still being saved
+            if (snapshotManager != null) {
+                snapshotManager.shutdown();
             }
+
+            // No saveConfig() here: every command that changes the config saves it right away, and
+            // saving on shutdown overwrote edits made to config.yml while the server was running.
             
             // Clean up resources
             if (container != null) {
@@ -121,43 +117,40 @@ public final class RestoreItPlugin extends JavaPlugin {
 
     /**
      * Initialize core plugin framework with dependency injection
-     * Phase 1 requirement: Core plugin framework with dependency injection
      */
     private void initializeCore() {
-        getLogger().info("Initializing core framework...");
+        getLogger().fine("Initializing core framework...");
         
         // Register core plugin instance
         container.register(RestoreItPlugin.class, this);
         container.register(JavaPlugin.class, this);
         
-        getLogger().info("Core framework initialized");
+        getLogger().fine("Core framework initialized");
     }
 
     /**
      * Initialize configuration management
-     * Phase 1 requirement: Configuration management implementation
      */
     private void initializeConfiguration() {
-        getLogger().info("Initializing configuration system...");
+        getLogger().fine("Initializing configuration system...");
         
         this.configManager = new ConfigManager(this);
         container.register(ConfigManager.class, configManager);
         
-        // Load configuration with validation (following dev rule: validate all config values)
+        // Load configuration with validation
         configManager.loadConfig();
         
         this.messageManager = new MessageManager(this, configManager);
         container.register(MessageManager.class, messageManager);
         
-        getLogger().info("Configuration system initialized");
+        getLogger().fine("Configuration system initialized");
     }
 
     /**
      * Initialize WorldEdit integration
-     * Phase 1 requirement: WorldEdit integration layer
      */
     private void initializeWorldEdit() {
-        getLogger().info("Initializing WorldEdit integration...");
+        getLogger().fine("Initializing WorldEdit integration...");
         
         this.worldEditIntegration = new WorldEditIntegration(this);
         container.register(WorldEditIntegration.class, worldEditIntegration);
@@ -179,16 +172,14 @@ public final class RestoreItPlugin extends JavaPlugin {
         container.register(RestoreManager.class, restoreManager);
         container.register(AutoRestoreManager.class, autoRestoreManager);
         
-        getLogger().info("WorldEdit integration initialized");
+        getLogger().fine("WorldEdit integration initialized");
     }
 
     /**
      * Initialize command system
-     * Phase 1 requirement: Basic command registration system
-     * Following dev rule: centralized registration in plugin.yml
      */
     private void initializeCommands() {
-        getLogger().info("Initializing command system...");
+        getLogger().fine("Initializing command system...");
         
         // Register main command that handles everything under /restoreit
         RestoreItCommand mainCommand = new RestoreItCommand(this, arenaManager, snapshotManager, 
@@ -202,28 +193,27 @@ public final class RestoreItPlugin extends JavaPlugin {
         // Register in dependency container
         container.register(RestoreItCommand.class, mainCommand);
         
-        getLogger().info("Command system initialized with unified /restoreit command");
+        getLogger().fine("Command system initialized with unified /restoreit command");
 
         autoRestoreManager.reloadSchedules();
-        getLogger().info("Auto-restore schedules initialized");
+        getLogger().fine("Auto-restore schedules initialized");
     }
 
     /**
      * Setup logging infrastructure for testing and monitoring
-     * Phase 1 requirement: Initial test framework setup
      */
     private void setupLogging() {
-        getLogger().info("Setting up logging infrastructure...");
+        getLogger().fine("Setting up logging infrastructure...");
         
         // Configure logging levels based on debug mode
         if (configManager.isDebugMode()) {
-            getLogger().info("Debug mode enabled - verbose logging active");
+            getLogger().info("Debug mode is on: every automatic restore will be logged");
         }
         
-        getLogger().info("Logging infrastructure ready");
+        getLogger().fine("Logging infrastructure ready");
     }
 
-    // Getter methods for dependency access (avoiding static methods per dev rules)
+    // Getter methods for dependency access
     
     /**
      * Get the dependency injection container

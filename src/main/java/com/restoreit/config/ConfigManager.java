@@ -19,11 +19,6 @@ import java.util.logging.Logger;
 /**
  * Configuration manager for RestoreIt plugin
  * 
- * Following development rules:
- * - "All configuration values must be validated on load with meaningful error messages"
- * - "Provide sensible defaults for all configuration options"
- * - "No scattered configuration across multiple files without clear justification"
- * 
  * @author DefectiveVortex
  * @since 1.0
  */
@@ -37,25 +32,18 @@ public final class ConfigManager {
     // Configuration sections
     private static final String SECTION_GENERAL = "general";
     private static final String SECTION_PERFORMANCE = "performance";
-    private static final String SECTION_STORAGE = "storage";
     private static final String SECTION_MESSAGES = "messages";
     private static final String SECTION_AUTO_RESTORE = "auto-restore";
     
     // Configuration keys
     private static final String KEY_DEBUG_MODE = SECTION_GENERAL + ".debug-mode";
-    private static final String KEY_AUTO_SAVE_INTERVAL = SECTION_GENERAL + ".auto-save-interval";
     private static final String KEY_DEFAULT_LANGUAGE = SECTION_GENERAL + ".default-language";
     
     private static final String KEY_MAX_ARENA_SIZE = SECTION_PERFORMANCE + ".max-arena-size";
     private static final String KEY_MAX_SNAPSHOTS_PER_ARENA = SECTION_PERFORMANCE + ".max-snapshots-per-arena";
     private static final String KEY_ASYNC_OPERATIONS = SECTION_PERFORMANCE + ".async-operations";
-    private static final String KEY_BATCH_SIZE = SECTION_PERFORMANCE + ".batch-size";
     private static final String KEY_MAX_CONCURRENT_RESTORES = SECTION_PERFORMANCE + ".max-concurrent-restores";
     
-    private static final String KEY_STORAGE_TYPE = SECTION_STORAGE + ".type";
-    private static final String KEY_COMPRESSION_ENABLED = SECTION_STORAGE + ".compression-enabled";
-    private static final String KEY_COMPRESSION_LEVEL = SECTION_STORAGE + ".compression-level";
-    private static final String KEY_CLEANUP_INTERVAL = SECTION_STORAGE + ".cleanup-interval";
     
     private static final String KEY_PREFIX = SECTION_MESSAGES + ".prefix";
     private static final String KEY_DATE_FORMAT = SECTION_MESSAGES + ".date-format";
@@ -75,10 +63,9 @@ public final class ConfigManager {
     
     /**
      * Load configuration from file
-     * Following development rule: validate all configuration values on load
      */
     public void loadConfig() {
-        logger.info("Loading configuration...");
+        logger.fine("Loading configuration...");
         
         try {
             // Create plugin data folder if it doesn't exist
@@ -102,7 +89,7 @@ public final class ConfigManager {
             // Save config to update with any missing keys
             saveConfig();
             
-            logger.info("Configuration loaded successfully");
+            logger.fine("Configuration loaded successfully");
             
         } catch (Exception e) {
             logger.severe("Failed to load configuration: " + e.getMessage());
@@ -141,26 +128,18 @@ public final class ConfigManager {
     
     /**
      * Set default configuration values
-     * Following development rule: "Provide sensible defaults for all configuration options"
      */
     private void setDefaults() {
         // General settings
         config.addDefault(KEY_DEBUG_MODE, false);
-        config.addDefault(KEY_AUTO_SAVE_INTERVAL, 300); // 5 minutes
         config.addDefault(KEY_DEFAULT_LANGUAGE, "en");
         
         // Performance settings
         config.addDefault(KEY_MAX_ARENA_SIZE, 1000000); // 1M blocks
         config.addDefault(KEY_MAX_SNAPSHOTS_PER_ARENA, 10);
         config.addDefault(KEY_ASYNC_OPERATIONS, true);
-        config.addDefault(KEY_BATCH_SIZE, 1000);
         config.addDefault(KEY_MAX_CONCURRENT_RESTORES, 5);
         
-        // Storage settings
-        config.addDefault(KEY_STORAGE_TYPE, "file");
-        config.addDefault(KEY_COMPRESSION_ENABLED, true);
-        config.addDefault(KEY_COMPRESSION_LEVEL, 6);
-        config.addDefault(KEY_CLEANUP_INTERVAL, 3600); // 1 hour
         
         // Message settings
         config.addDefault(KEY_PREFIX, "§8[§bRestoreIt§8]§r ");
@@ -186,40 +165,16 @@ public final class ConfigManager {
     
     /**
      * Validate configuration values
-     * Following development rule: "All configuration values must be validated on load with meaningful error messages"
      */
     private void validateConfiguration() {
-        logger.info("Validating configuration...");
+        logger.fine("Validating configuration...");
         
-        // Validate general settings
-        validateIntegerRange(KEY_AUTO_SAVE_INTERVAL, 30, 3600, 
-            "Auto-save interval must be between 30 and 3600 seconds");
-        
-        // Validate performance settings
-        validateIntegerRange(KEY_MAX_ARENA_SIZE, 1000, 10000000, 
-            "Max arena size must be between 1,000 and 10,000,000 blocks");
-        validateIntegerRange(KEY_MAX_SNAPSHOTS_PER_ARENA, 1, 100, 
-            "Max snapshots per arena must be between 1 and 100");
-        validateIntegerRange(KEY_BATCH_SIZE, 100, 10000, 
-            "Batch size must be between 100 and 10,000");
-        validateIntegerRange(KEY_MAX_CONCURRENT_RESTORES, 1, 20, 
-            "Max concurrent restores must be between 1 and 20");
-        
-        // Validate storage settings
-        validateCompressionLevel();
-        validateIntegerRange(KEY_CLEANUP_INTERVAL, 300, 86400, 
-            "Cleanup interval must be between 300 and 86400 seconds");
-
+        validateIntegerRange(KEY_MAX_ARENA_SIZE, 1, 10000000, 1000000);
+        validateIntegerRange(KEY_MAX_SNAPSHOTS_PER_ARENA, 1, 100, 10);
+        validateIntegerRange(KEY_MAX_CONCURRENT_RESTORES, 1, 20, 5);
         validateAutoRestoreEntries();
         
-        // Validate storage type
-        String storageType = config.getString(KEY_STORAGE_TYPE, "file");
-        if (!List.of("file", "database").contains(storageType.toLowerCase())) {
-            logger.warning("Invalid storage type '" + storageType + "', defaulting to 'file'");
-            config.set(KEY_STORAGE_TYPE, "file");
-        }
-        
-        logger.info("Configuration validation completed");
+        logger.fine("Configuration validation completed");
     }
 
     /**
@@ -251,28 +206,13 @@ public final class ConfigManager {
     }
     
     /**
-     * Validate integer configuration value within range
+     * Reset a setting to its default when it is outside [min, max]
      */
-    private void validateIntegerRange(String key, int min, int max, String errorMessage) {
-        int value = config.getInt(key);
+    private void validateIntegerRange(String key, int min, int max, int defaultValue) {
+        int value = config.getInt(key, defaultValue);
         if (value < min || value > max) {
-            logger.warning(errorMessage + " (was: " + value + ")");
-            // Set to middle of range as default
-            int defaultValue = (min + max) / 2;
+            logger.warning(key + " must be between " + min + " and " + max + " (was: " + value + "); using " + defaultValue);
             config.set(key, defaultValue);
-            logger.info("Set " + key + " to default value: " + defaultValue);
-        }
-    }
-    
-    /**
-     * Validate compression level
-     */
-    private void validateCompressionLevel() {
-        int level = config.getInt(KEY_COMPRESSION_LEVEL);
-        if (level < 0 || level > 9) {
-            logger.warning("Compression level must be between 0 and 9 (was: " + level + ")");
-            config.set(KEY_COMPRESSION_LEVEL, 6);
-            logger.info("Set compression level to default value: 6");
         }
     }
     
@@ -292,7 +232,7 @@ public final class ConfigManager {
      * Reload configuration from file
      */
     public void reloadConfig() {
-        logger.info("Reloading configuration...");
+        logger.fine("Reloading configuration...");
         loadConfig();
     }
     
@@ -300,10 +240,6 @@ public final class ConfigManager {
     
     public boolean isDebugMode() {
         return config.getBoolean(KEY_DEBUG_MODE, false);
-    }
-    
-    public int getAutoSaveInterval() {
-        return config.getInt(KEY_AUTO_SAVE_INTERVAL, 300);
     }
     
     public String getDefaultLanguage() {
@@ -322,28 +258,8 @@ public final class ConfigManager {
         return config.getBoolean(KEY_ASYNC_OPERATIONS, true);
     }
     
-    public int getBatchSize() {
-        return config.getInt(KEY_BATCH_SIZE, 1000);
-    }
-    
     public int getMaxConcurrentRestores() {
         return config.getInt(KEY_MAX_CONCURRENT_RESTORES, 5);
-    }
-    
-    public String getStorageType() {
-        return config.getString(KEY_STORAGE_TYPE, "file");
-    }
-    
-    public boolean isCompressionEnabled() {
-        return config.getBoolean(KEY_COMPRESSION_ENABLED, true);
-    }
-    
-    public int getCompressionLevel() {
-        return config.getInt(KEY_COMPRESSION_LEVEL, 6);
-    }
-    
-    public int getCleanupInterval() {
-        return config.getInt(KEY_CLEANUP_INTERVAL, 3600);
     }
     
     public String getMessagePrefix() {

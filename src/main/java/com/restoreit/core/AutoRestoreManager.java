@@ -46,13 +46,13 @@ public final class AutoRestoreManager {
         cancelAllSchedules();
 
         if (!configManager.isAutoRestoreEnabled()) {
-            logger.info("Auto-restore schedules are disabled");
+            logger.fine("Auto-restore schedules are disabled");
             return;
         }
 
         Map<String, ConfigManager.AutoRestoreEntry> entries = configManager.getAutoRestoreEntries();
         if (entries.isEmpty()) {
-            logger.info("No auto-restore schedules configured");
+            logger.fine("No auto-restore schedules configured");
             return;
         }
 
@@ -94,7 +94,7 @@ public final class AutoRestoreManager {
         BukkitTask task = Bukkit.getScheduler().runTaskTimer(plugin, () -> triggerRestore(entry), intervalTicks, intervalTicks);
         scheduledTasks.put(entry.getArenaName().toLowerCase(), task);
 
-        logger.info("Scheduled auto-restore for arena '" + entry.getArenaName() + "' every " +
+        logger.fine("Scheduled auto-restore for arena '" + entry.getArenaName() + "' every " +
             entry.getIntervalSeconds() + " seconds using snapshot '" + entry.getSnapshotName() + "'");
     }
 
@@ -119,13 +119,16 @@ public final class AutoRestoreManager {
             return;
         }
 
-        restoreManager.restoreArena(arena, snapshot, Bukkit.getConsoleSender()).whenComplete((result, throwable) -> {
+        // No initiator: a restore every 30 s would otherwise flood the console. Failures are still logged.
+        restoreManager.restoreArena(arena, snapshot, null).whenComplete((result, throwable) -> {
             if (throwable != null) {
                 logger.warning("Scheduled restore failed for arena '" + entry.getArenaName() + "': " + throwable.getMessage());
                 return;
             }
 
-            if (!result.isSuccess()) {
+            if (result.isSuccess()) {
+                if (configManager.isDebugMode()) logger.info("Auto-restored arena '" + entry.getArenaName() + "' to snapshot '" + entry.getSnapshotName() + "'");
+            } else {
                 logger.warning("Scheduled restore failed for arena '" + entry.getArenaName() + "': " + result.getErrorMessage());
             }
         });

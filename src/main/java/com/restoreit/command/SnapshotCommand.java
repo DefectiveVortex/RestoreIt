@@ -10,30 +10,20 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
-import org.bukkit.command.TabCompleter;
-import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
 
 /**
  * Snapshot command handler for managing snapshots
  * 
- * Phase 3 requirement: "Snapshot Commands - Create, delete, list, compare snapshots"
- * Following development rules:
- * - "Parse and validate user commands" (Command Layer responsibility)
- * - "Route commands to appropriate managers" (Command Layer responsibility)
- * 
  * @author DefectiveVortex
  * @since 1.0
  */
-public final class SnapshotCommand implements CommandExecutor, TabCompleter {
+public final class SnapshotCommand implements CommandExecutor {
     
     private final SnapshotManager snapshotManager;
     private final ArenaManager arenaManager;
@@ -79,9 +69,6 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
                 showSnapshotHelp(sender);
                 return true;
             }
-            case "create", "take" -> {
-                return handleCreate(sender, args);
-            }
             case "delete", "remove" -> {
                 return handleDelete(sender, args);
             }
@@ -93,10 +80,6 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
             }
             case "status" -> {
                 return handleStatus(sender, args);
-            }
-            case "restore" -> {
-                messageManager.sendInfo(sender, "Snapshot restoration will be implemented in Phase 4");
-                return true;
             }
             default -> {
                 messageManager.sendError(sender, "Unknown snapshot subcommand: " + subCommand);
@@ -116,98 +99,25 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(messageManager.getPrefixedComponent().append(header));
         
         if (sender.hasPermission("restoreit.snapshot.create")) {
-            sender.sendMessage(Component.text("  /snapshot create <arena> <name> [description]", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit snapshot <arena> <name> [description]", NamedTextColor.YELLOW)
                 .append(Component.text(" - Create arena snapshot", NamedTextColor.GRAY)));
         }
-        
+        if (sender.hasPermission("restoreit.snapshot.restore")) {
+            sender.sendMessage(Component.text("  /restoreit restore <arena> <name>", NamedTextColor.YELLOW)
+                .append(Component.text(" - Restore arena to a snapshot", NamedTextColor.GRAY)));
+        }
         if (sender.hasPermission("restoreit.snapshot.delete")) {
-            sender.sendMessage(Component.text("  /snapshot delete <arena> <name>", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit delete <arena> <name>", NamedTextColor.YELLOW)
                 .append(Component.text(" - Delete a snapshot", NamedTextColor.GRAY)));
         }
-        
         if (sender.hasPermission("restoreit.snapshot.list")) {
-            sender.sendMessage(Component.text("  /snapshot list [arena]", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit list [arena]", NamedTextColor.YELLOW)
                 .append(Component.text(" - List snapshots", NamedTextColor.GRAY)));
         }
-        
         if (sender.hasPermission("restoreit.snapshot.info")) {
-            sender.sendMessage(Component.text("  /snapshot info <arena> <name>", NamedTextColor.YELLOW)
+            sender.sendMessage(Component.text("  /restoreit info <arena> <name>", NamedTextColor.YELLOW)
                 .append(Component.text(" - Show snapshot information", NamedTextColor.GRAY)));
         }
-        
-        if (sender.hasPermission("restoreit.snapshot.list")) {
-            sender.sendMessage(Component.text("  /snapshot status", NamedTextColor.YELLOW)
-                .append(Component.text(" - Show active operations", NamedTextColor.GRAY)));
-        }
-        
-        sender.sendMessage(Component.text("  /snapshot restore <arena> <name>", NamedTextColor.DARK_GRAY)
-            .append(Component.text(" - Restore snapshot (Phase 4)", NamedTextColor.GRAY)));
-    }
-    
-    /**
-     * Handle snapshot create command
-     * Phase 3 requirement: Block Data Capture
-     * 
-     * @param sender The command sender
-     * @param args Command arguments
-     * @return true if command was handled
-     */
-    private boolean handleCreate(@NotNull CommandSender sender, @NotNull String[] args) {
-        if (!sender.hasPermission("restoreit.snapshot.create")) {
-            messageManager.sendMessage(sender, MessageManager.NO_PERMISSION);
-            return true;
-        }
-        
-        if (!(sender instanceof Player player)) {
-            messageManager.sendMessage(sender, MessageManager.PLAYER_ONLY);
-            return true;
-        }
-        
-        if (args.length < 3) {
-            messageManager.sendError(sender, "Usage: /snapshot create <arena> <name> [description]");
-            return true;
-        }
-        
-        String arenaName = args[1];
-        String snapshotName = args[2];
-        String description = args.length > 3 ? String.join(" ", Arrays.copyOfRange(args, 3, args.length)) : null;
-        
-        // Validate arena exists
-        Arena arena = arenaManager.getArena(arenaName);
-        if (arena == null) {
-            messageManager.sendMessage(sender, MessageManager.ARENA_NOT_FOUND, arenaName);
-            return true;
-        }
-        
-        // Validate snapshot name
-        if (snapshotName.trim().isEmpty()) {
-            messageManager.sendError(sender, "Snapshot name cannot be empty!");
-            return true;
-        }
-        
-        if (snapshotManager.hasSnapshot(arenaName, snapshotName)) {
-            messageManager.sendError(sender, "Snapshot '" + snapshotName + "' already exists in arena '" + arenaName + "'");
-            return true;
-        }
-        
-        // Start snapshot creation
-        messageManager.sendInfo(sender, "Creating snapshot '" + snapshotName + "' for arena '" + arenaName + "'...");
-        
-        CompletableFuture<Snapshot> future = snapshotManager.createSnapshot(arena, snapshotName, player, description);
-        
-        future.whenComplete((snapshot, throwable) -> {
-            if (throwable != null) {
-                messageManager.sendError(sender, "Failed to create snapshot: " + throwable.getMessage());
-                logger.warning("Snapshot creation failed for " + player.getName() + ": " + throwable.getMessage());
-            } else {
-                messageManager.sendSuccess(sender, "Snapshot '" + snapshotName + "' created successfully!");
-                messageManager.sendInfo(sender, "Size: " + snapshot.getFormattedFileSize() + 
-                                               " (" + snapshot.getFormattedBlockCount() + " blocks)");
-                
-            }
-        });
-        
-        return true;
     }
     
     /**
@@ -224,7 +134,7 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
         }
         
         if (args.length < 3) {
-            messageManager.sendError(sender, "Usage: /snapshot delete <arena> <name>");
+            messageManager.sendError(sender, "Usage: /restoreit delete <arena> <name>");
             return true;
         }
         
@@ -285,7 +195,7 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(messageManager.getPrefixedComponent().append(header));
             
             // List snapshots
-            for (Snapshot snapshot : snapshots) {
+            for (Snapshot snapshot : snapshots.stream().sorted(java.util.Comparator.comparing(Snapshot::getCreatedAt)).toList()) {
                 showSnapshotListEntry(sender, snapshot);
             }
             
@@ -294,7 +204,7 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
             Collection<Snapshot> allSnapshots = snapshotManager.getAllSnapshots();
             
             if (allSnapshots.isEmpty()) {
-                messageManager.sendInfo(sender, "No snapshots found. Create one with /snapshot create <arena> <name>");
+                messageManager.sendInfo(sender, "No snapshots yet. Create one with /restoreit snapshot <arena> <name>");
                 return true;
             }
             
@@ -310,7 +220,9 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage(Component.text("  Arena: ", NamedTextColor.AQUA)
                         .append(Component.text(arenaName, NamedTextColor.WHITE)));
                     
-                    snapshots.forEach(snapshot -> showSnapshotListEntry(sender, snapshot));
+                    snapshots.stream()
+                        .sorted(java.util.Comparator.comparing(Snapshot::getCreatedAt))
+                        .forEach(snapshot -> showSnapshotListEntry(sender, snapshot));
                 });
         }
         
@@ -323,7 +235,7 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
     private void showSnapshotListEntry(@NotNull CommandSender sender, @NotNull Snapshot snapshot) {
         Component snapshotInfo = messageManager.createClickableComponent(
             snapshot.getName(),
-            "/snapshot info " + snapshot.getArenaName() + " " + snapshot.getName(),
+            "/restoreit info " + snapshot.getArenaName() + " " + snapshot.getName(),
             "Click to view snapshot info"
         );
         
@@ -361,7 +273,7 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
         }
         
         if (args.length < 3) {
-            messageManager.sendError(sender, "Usage: /snapshot info <arena> <name>");
+            messageManager.sendError(sender, "Usage: /restoreit info <arena> <name>");
             return true;
         }
         
@@ -453,73 +365,5 @@ public final class SnapshotCommand implements CommandExecutor, TabCompleter {
             case CREATING, RESTORING -> NamedTextColor.YELLOW;
             case ERROR, CORRUPTED -> NamedTextColor.RED;
         };
-    }
-    
-    @Override
-    @Nullable
-    public List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
-                                    @NotNull String alias, @NotNull String[] args) {
-        
-        if (!sender.hasPermission("restoreit.snapshot.use")) {
-            return List.of();
-        }
-        
-        if (args.length == 1) {
-            List<String> subCommands = Arrays.asList("help", "list", "info", "status", "restore");
-            
-            if (sender.hasPermission("restoreit.snapshot.create")) {
-                subCommands = new java.util.ArrayList<>(subCommands);
-                subCommands.add("create");
-            }
-            
-            if (sender.hasPermission("restoreit.snapshot.delete")) {
-                subCommands = new java.util.ArrayList<>(subCommands);
-                subCommands.add("delete");
-            }
-            
-            String input = args[0].toLowerCase();
-            return subCommands.stream()
-                .filter(sub -> sub.startsWith(input))
-                .sorted()
-                .toList();
-        }
-        
-        if (args.length == 2) {
-            String subCommand = args[0].toLowerCase();
-            
-            // Tab complete arena names for commands that need them
-            if (("create".equals(subCommand) || "delete".equals(subCommand) || 
-                 "info".equals(subCommand) || "list".equals(subCommand)) &&
-                (sender.hasPermission("restoreit.snapshot.create") || 
-                 sender.hasPermission("restoreit.snapshot.delete") ||
-                 sender.hasPermission("restoreit.snapshot.info") ||
-                 sender.hasPermission("restoreit.snapshot.list"))) {
-                
-                String input = args[1].toLowerCase();
-                return arenaManager.getArenaNames(null).stream()
-                    .filter(name -> name.toLowerCase().startsWith(input))
-                    .sorted()
-                    .toList();
-            }
-        }
-        
-        if (args.length == 3) {
-            String subCommand = args[0].toLowerCase();
-            String arenaName = args[1];
-            
-            // Tab complete snapshot names for delete and info commands
-            if (("delete".equals(subCommand) || "info".equals(subCommand)) &&
-                (sender.hasPermission("restoreit.snapshot.delete") || sender.hasPermission("restoreit.snapshot.info"))) {
-                
-                String input = args[2].toLowerCase();
-                return snapshotManager.getSnapshots(arenaName).stream()
-                    .map(Snapshot::getName)
-                    .filter(name -> name.toLowerCase().startsWith(input))
-                    .sorted()
-                    .toList();
-            }
-        }
-        
-        return List.of();
     }
 }

@@ -1,110 +1,44 @@
-# ======================================
-# RestoreIt Plugin Configuration
-# ======================================
-# 
-# RestoreIt - Efficient arena snapshot and restoration plugin
-# Version: 1.1.0
-# 
-# For support and documentation, visit:
-# https://github.com/DefectiveVortex/RestoreIt
+# RestoreIt configuration
+# Docs and issues: https://github.com/DefectiveVortex/RestoreIt
 #
+# Changes here take effect after /restoreit reload.
 
-# ======================================
-# General Settings
-# ======================================
 general:
-  # Enable debug mode for verbose logging
+  # Log every automatic restore to the console (normally only failures are logged)
   debug-mode: false
-  
-  # Auto-save interval in seconds (30-3600)
-  # How often to automatically save plugin data
-  auto-save-interval: 300
-  
-  # Default language for messages (en, es, fr, de, etc.)
+
+  # Language file to use for messages (only "en" ships with the plugin)
   default-language: "en"
 
-# ======================================
-# Performance Settings
-# ======================================
 performance:
-  # Maximum arena size in blocks (1000-10000000)
-  # Larger arenas may cause performance issues
+  # Largest arena you can create, in blocks (width x height x length)
   max-arena-size: 1000000
-  
-  # Maximum number of snapshots per arena (1-100)
-  # Older snapshots will be automatically cleaned up
+
+  # How many snapshots one arena may have. Once it's reached, delete one before taking another;
+  # nothing is ever deleted for you.
   max-snapshots-per-arena: 10
-  
-  # Enable asynchronous operations for better performance
-  # Recommended: true (only disable for debugging)
+
+  # Write snapshot files on a background thread. The blocks are always copied on the main thread
+  # (WorldEdit needs that), but compressing and saving a big arena can take a while.
   async-operations: true
-  
-  # Batch size for block operations (100-10000)
-  # Higher values = faster operations but more memory usage
-  batch-size: 1000
-  
-  # Maximum number of concurrent restore operations (1-20)
-  # Limits server resource usage during busy periods
+
+  # How many restores may run at the same time
   max-concurrent-restores: 5
 
-# ======================================
-# Storage Settings
-# ======================================
-storage:
-  # Storage type: "file" or "database"
-  # file: Store data in YAML/JSON files (default)
-  # database: Store data in MySQL/SQLite database (future feature)
-  type: "file"
-  
-  # Enable compression for snapshot data
-  # Reduces disk space usage but increases CPU usage
-  compression-enabled: true
-  
-  # Compression level (0-9)
-  # 0 = no compression, 9 = maximum compression
-  # 6 is a good balance between speed and size
-  compression-level: 6
-  
-  # Cleanup interval in seconds (300-86400)
-  # How often to clean up old/unused data
-  cleanup-interval: 3600
-
-# ======================================
-# Message Settings
-# ======================================
 messages:
-  # Message prefix for all plugin messages
+  # Put in front of every message. Supports § color codes.
   prefix: "§8[§bRestoreIt§8]§r "
-  
-  # Date format for timestamps
-  # Uses Java SimpleDateFormat patterns
+
+  # How dates are shown in /restoreit info and arena info (Java DateTimeFormatter pattern)
   date-format: "yyyy-MM-dd HH:mm:ss"
 
-# ======================================
-# Automatic Restore Settings
-# ======================================
+# Scheduled restores. Easiest to manage with /restoreit autorestore, which edits this section.
 auto-restore:
-  # Master toggle for scheduled restores
+  # Master switch for every schedule below
   enabled: false
 
-  # Example schedules:
   # arenas:
   #   duel:
   #     snapshot: "round_start"
-  #     interval-seconds: 300
+  #     interval-seconds: 300     # 30 to 86400
   arenas: {}
-
-# ======================================
-# Advanced Settings
-# ======================================
-# These settings are for advanced users only
-# Changing them may cause issues if not done properly
-advanced:
-  # Enable detailed performance metrics collection
-  performance-metrics: false
-  
-  # Maximum memory usage per operation in MB
-  max-memory-per-operation: 256
-  
-  # Enable experimental features (may be unstable)
-  experimental-features: false

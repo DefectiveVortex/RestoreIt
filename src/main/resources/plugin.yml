@@ -1,24 +1,14 @@
 name: RestoreIt
-version: '1.1.0'
-description: Efficient arena snapshot and restoration plugin for Minecraft servers
+version: '${project.version}'
+description: Snapshot arenas with WorldEdit and put them back with one command
 author: DefectiveVortex
 website: https://github.com/DefectiveVortex/RestoreIt
 
 main: com.restoreit.RestoreItPlugin
-api-version: '1.20'
+api-version: '1.21'
 
-# Paper API requirement
-servers:
-  paper: '1.20'
-
-# Plugin Dependencies
 depend:
   - WorldEdit
-
-# Soft Dependencies (optional but recommended)
-softdepend:
-  - PlaceholderAPI
-  - LuckPerms
 
 # Commands
 commands:
@@ -30,6 +20,7 @@ commands:
         arena create|delete|list|info [args...]
         snapshot <arena> <name> [description] - Create snapshot
         restore <arena> <snapshot> - Restore snapshot
+        delete <arena> <snapshot> - Delete snapshot
         autorestore <list|set|remove|enable|disable> - Manage scheduled restores
         list [arena] - List snapshots
         info <arena> <snapshot> - Show snapshot info

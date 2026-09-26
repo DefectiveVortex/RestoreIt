@@ -15,7 +15,6 @@ import org.jetbrains.annotations.Nullable;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.text.MessageFormat;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
@@ -24,11 +23,6 @@ import java.util.logging.Logger;
 
 /**
  * Message manager for RestoreIt plugin using Paper's Adventure API
- * 
- * Following development rules:
- * - "Use Paper's latest Component API for text formatting"
- * - "Adventure API for enhanced messaging"
- * - "Provide clear, actionable error messages to users"
  * 
  * @author DefectiveVortex
  * @since 1.0
@@ -203,15 +197,23 @@ public final class MessageManager {
         
         String message = langConfig.getString(key, key);
         
-        // Format message with arguments if provided
-        if (args != null && args.length > 0) {
-            try {
-                message = MessageFormat.format(message, args);
-            } catch (Exception e) {
-                logger.warning("Failed to format message '" + key + "': " + e.getMessage());
-            }
+        return formatPlaceholders(message, args);
+    }
+
+    /**
+     * Replace {0}, {1}, ... with the given arguments.
+     *
+     * Deliberately not MessageFormat: that treats an apostrophe as a quote, so a message like
+     * "Arena '{0}' not found" printed the literal text {0} instead of the arena name.
+     */
+    @NotNull
+    static String formatPlaceholders(@NotNull String message, @Nullable Object... args) {
+        if (args == null) {
+            return message;
         }
-        
+        for (int i = 0; i < args.length; i++) {
+            message = message.replace("{" + i + "}", String.valueOf(args[i]));
+        }
         return message;
     }
     

@@ -60,7 +60,8 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
         this.autoRestoreManager = autoRestoreManager;
         this.logger = plugin.getLogger();
 
-        this.arenaCommand = new ArenaCommand(plugin, arenaManager, messageManager);
+        this.arenaCommand = new ArenaCommand(plugin, arenaManager, snapshotManager, restoreManager,
+                                             autoRestoreManager, configManager, messageManager);
         this.snapshotCommand = new SnapshotCommand(plugin, snapshotManager, arenaManager, messageManager);
     }
 
@@ -195,11 +196,7 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        if (!(sender instanceof Player player)) {
-            messageManager.sendMessage(sender, MessageManager.PLAYER_ONLY);
-            return true;
-        }
-
+        // Console and command blocks can snapshot too: the arena already knows its region
         if (args.length < 2) {
             messageManager.sendError(sender, "Usage: /restoreit snapshot <arena> <name> [description]");
             return true;
@@ -215,23 +212,12 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        if (snapshotName.trim().isEmpty()) {
-            messageManager.sendError(sender, "Snapshot name cannot be empty!");
-            return true;
-        }
+        messageManager.sendInfo(sender, "Creating snapshot '" + snapshotName + "' for arena '" + arena.getName() + "'...");
 
-        if (snapshotManager.hasSnapshot(arenaName, snapshotName)) {
-            messageManager.sendError(sender, "Snapshot '" + snapshotName + "' already exists in arena '" + arenaName + "'");
-            return true;
-        }
-
-        messageManager.sendInfo(sender, "Creating snapshot '" + snapshotName + "' for arena '" + arenaName + "'...");
-
-        CompletableFuture<Snapshot> future = snapshotManager.createSnapshot(arena, snapshotName, player, description);
+        CompletableFuture<Snapshot> future = snapshotManager.createSnapshot(arena, snapshotName, sender, description);
         future.whenComplete((snapshot, throwable) -> {
             if (throwable != null) {
                 messageManager.sendError(sender, "Failed to create snapshot: " + throwable.getMessage());
-                logger.warning("Snapshot creation failed for " + player.getName() + ": " + throwable.getMessage());
             } else {
                 messageManager.sendSuccess(sender, "Snapshot '" + snapshotName + "' created successfully!");
                 messageManager.sendInfo(sender, "Size: " + snapshot.getFormattedFileSize() +
@@ -273,15 +259,11 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        messageManager.sendInfo(sender, "Starting restoration of arena '" + arenaName +
-            "' to snapshot '" + snapshotName + "'...");
+        messageManager.sendInfo(sender, "Restoring arena '" + arena.getName() +
+            "' to snapshot '" + snapshot.getName() + "'...");
 
-        restoreManager.restoreArena(arena, snapshot, sender).whenComplete((result, throwable) -> {
-            if (throwable != null) {
-                messageManager.sendError(sender, "Failed to restore arena: " + throwable.getMessage());
-                logger.warning("Restoration failed for arena '" + arenaName + "': " + throwable.getMessage());
-            }
-        });
+        // RestoreManager reports success or failure to the sender itself
+        restoreManager.restoreArena(arena, snapshot, sender);
 
         return true;
     }
@@ -318,7 +300,20 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        return snapshotCommand.onCommand(sender, null, "snapshot", new String[]{"status"});
+        snapshotCommand.onCommand(sender, null, "snapshot", new String[]{"status"});
+
+        Map<java.util.UUID, RestoreManager.RestoreOperation> restores = restoreManager.getActiveRestorations();
+        if (restores.isEmpty()) {
+            messageManager.sendInfo(sender, "No restores running");
+        } else {
+            sender.sendMessage(Component.text("Restores running (" + restores.size() + "):", NamedTextColor.GOLD));
+            for (RestoreManager.RestoreOperation operation : restores.values()) {
+                sender.sendMessage(Component.text("  • ", NamedTextColor.DARK_GRAY)
+                    .append(Component.text(operation.getArena().getName() + " -> " + operation.getSnapshot().getName(), NamedTextColor.YELLOW))
+                    .append(Component.text(" - " + operation.getStatus() + String.format(" (%.1fs)", operation.getDurationSeconds()), NamedTextColor.GRAY)));
+            }
+        }
+        return true;
     }
 
     private boolean handleSnapshotDelete(@NotNull CommandSender sender, @NotNull String[] args) {
@@ -331,7 +326,18 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
         snapshotArgs[0] = "delete";
         System.arraycopy(args, 0, snapshotArgs, 1, args.length);
 
-        return snapshotCommand.onCommand(sender, null, "snapshot", snapshotArgs);
+        snapshotCommand.onCommand(sender, null, "snapshot", snapshotArgs);
+
+        // A schedule pointing at a deleted snapshot would just sit there as [inactive]
+        if (args.length >= 2 && !snapshotManager.hasSnapshot(args[0], args[1])) {
+            ConfigManager.AutoRestoreEntry entry = configManager.getAutoRestoreEntries().get(args[0].toLowerCase());
+            if (entry != null && entry.getSnapshotName().equalsIgnoreCase(args[1])) {
+                configManager.removeAutoRestoreEntry(args[0]);
+                autoRestoreManager.reloadSchedules();
+                messageManager.sendWarning(sender, "Removed the auto-restore schedule of arena '" + args[0] + "', which used that snapshot.");
+            }
+        }
+        return true;
     }
 
     private boolean handleAutoRestore(@NotNull CommandSender sender, @NotNull String[] args) {
@@ -493,7 +499,7 @@ public final class RestoreItCommand implements CommandExecutor, TabCompleter {
         Component versionMessage = Component.text("RestoreIt ", NamedTextColor.GREEN)
             .append(Component.text("v" + version, NamedTextColor.YELLOW))
             .append(Component.text(" by ", NamedTextColor.GRAY))
-            .append(Component.text("RestoreIt Team", NamedTextColor.AQUA));
+            .append(Component.text(String.join(", ", plugin.getPluginMeta().getAuthors()), NamedTextColor.AQUA));
 
         sender.sendMessage(messageManager.getPrefixedComponent().append(versionMessage));
         sender.sendMessage(messageManager.getPrefixedComponent().append(

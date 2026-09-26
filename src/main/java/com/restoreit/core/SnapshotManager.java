@@ -6,6 +6,7 @@ import com.restoreit.model.Arena;
 import com.restoreit.model.Snapshot;
 import com.restoreit.model.Snapshot.SnapshotStatus;
 import com.restoreit.storage.SnapshotStorage;
+import com.restoreit.util.Names;
 import com.sk89q.worldedit.EditSession;
 import com.sk89q.worldedit.WorldEdit;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
@@ -19,9 +20,8 @@ import com.sk89q.worldedit.regions.CuboidRegion;
 import com.sk89q.worldedit.regions.Region;
 import com.sk89q.worldedit.world.World;
 import org.bukkit.Bukkit;
-import org.bukkit.entity.Player;
+import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitRunnable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -29,19 +29,14 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
  * Snapshot manager for creating, storing, and managing arena snapshots
- * 
- * Phase 3 requirements:
- * - "Block Data Capture - Efficient WorldEdit-based snapshot creation"
- * - "Compression & Storage - Optimized snapshot file management"
- * - "Performance Optimization - Async operations and memory management"
- * 
- * Following development rules:
- * - "Single Responsibility: Each class should have one clear responsibility"
- * - "Avoid the use of static methods unless absolutely necessary (favor dependency injection)"
  * 
  * @author DefectiveVortex
  * @since 1.0
@@ -56,7 +51,14 @@ public final class SnapshotManager {
     
     // Thread-safe storage for snapshots
     private final Map<String, Map<String, Snapshot>> snapshots; // arena -> snapshot name -> snapshot
-    private final Map<String, Snapshot> activeOperations; // operation ID -> snapshot being processed
+    private final Map<String, Snapshot> activeOperations; // "arena:snapshot" -> snapshot being written
+
+    // One thread, so schematic writes and snapshots.yml updates never overlap
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "RestoreIt-snapshot-io");
+        thread.setDaemon(true);
+        return thread;
+    });
     
     /**
      * Create a new snapshot manager
@@ -93,133 +95,102 @@ public final class SnapshotManager {
     }
     
     /**
-     * Create a new snapshot of an arena
-     * Phase 3 requirement: Block Data Capture
-     * 
+     * Create a new snapshot of an arena.
+     *
+     * The blocks are copied on the main thread (WorldEdit needs that); the schematic is then written
+     * on the IO thread so a large arena doesn't freeze the server while it compresses.
+     *
      * @param arena The arena to snapshot
      * @param snapshotName The snapshot name (must be unique within arena)
-     * @param player The player creating the snapshot
+     * @param creator Who asked for it (a player or the console)
      * @param description Optional description
-     * @return CompletableFuture that completes with the created snapshot, or null if failed
+     * @return future completed on the main thread with the saved snapshot
      */
     @NotNull
     public CompletableFuture<Snapshot> createSnapshot(@NotNull Arena arena,
                                                      @NotNull String snapshotName,
-                                                     @NotNull Player player,
+                                                     @NotNull CommandSender creator,
                                                      @Nullable String description) {
         CompletableFuture<Snapshot> future = new CompletableFuture<>();
-        
-        try {
-            // Validate inputs
-            if (snapshotName.trim().isEmpty()) {
-                future.completeExceptionally(new IllegalArgumentException("Snapshot name cannot be empty"));
-                return future;
-            }
-            
-            // Check if snapshot already exists
-            if (hasSnapshot(arena.getName(), snapshotName)) {
-                future.completeExceptionally(new IllegalArgumentException("Snapshot '" + snapshotName + "' already exists in arena '" + arena.getName() + "'"));
-                return future;
-            }
-            
-            // Check arena snapshot limit
-            int currentCount = getSnapshotCount(arena.getName());
-            int maxSnapshots = configManager.getMaxSnapshotsPerArena();
-            if (currentCount >= maxSnapshots) {
-                future.completeExceptionally(new IllegalArgumentException("Arena has reached maximum snapshot limit (" + maxSnapshots + ")"));
-                return future;
-            }
-            
-            // Create snapshot object in CREATING status
-            Snapshot snapshot = Snapshot.builder(snapshotName, arena.getName())
-                .worldName(arena.getWorldName())
-                .createdBy(player.getName())
-                .description(description)
-                .status(SnapshotStatus.CREATING)
-                .build();
-            
-            // Store in active operations
-            String operationId = generateOperationId(arena.getName(), snapshotName);
-            activeOperations.put(operationId, snapshot);
-            
-            // Create snapshot asynchronously if configured
-            if (configManager.isAsyncOperationsEnabled()) {
-                createSnapshotAsync(arena, snapshot, future, operationId);
-            } else {
-                createSnapshotSync(arena, snapshot, future, operationId);
-            }
-            
-        } catch (Exception e) {
-            logger.severe("Failed to start snapshot creation: " + e.getMessage());
-            future.completeExceptionally(e);
+
+        if (!Names.isValid(snapshotName)) {
+            future.completeExceptionally(new IllegalArgumentException("Snapshot names may contain " + Names.RULE));
+            return future;
         }
-        
+
+        if (hasSnapshot(arena.getName(), snapshotName) || isBeingCreated(arena.getName(), snapshotName)) {
+            future.completeExceptionally(new IllegalArgumentException("Snapshot '" + snapshotName + "' already exists in arena '" + arena.getName() + "'"));
+            return future;
+        }
+
+        int maxSnapshots = configManager.getMaxSnapshotsPerArena();
+        if (getSnapshotCount(arena.getName()) >= maxSnapshots) {
+            future.completeExceptionally(new IllegalArgumentException("Arena has reached the maximum of " + maxSnapshots +
+                " snapshots (performance.max-snapshots-per-arena). Delete one first."));
+            return future;
+        }
+
+        Snapshot pending = Snapshot.builder(snapshotName, arena.getName())
+            .worldName(arena.getWorldName())
+            .createdBy(creator.getName())
+            .description(description)
+            .status(SnapshotStatus.CREATING)
+            .build();
+
+        String operationId = operationKey(arena.getName(), snapshotName);
+        activeOperations.put(operationId, pending);
+
+        final Clipboard clipboard;
+        try {
+            clipboard = copyArenaBlocks(arena);
+        } catch (Exception e) {
+            activeOperations.remove(operationId);
+            logger.warning("Failed to copy blocks for snapshot '" + pending.getFullName() + "': " + e.getMessage());
+            future.completeExceptionally(e);
+            return future;
+        }
+
+        Runnable write = () -> {
+            try {
+                Snapshot saved = writeSnapshot(pending, clipboard);
+                runOnMain(() -> {
+                    activeOperations.remove(operationId);
+                    storeSnapshot(saved);
+                    future.complete(saved);
+                });
+            } catch (Exception e) {
+                logger.log(Level.WARNING, "Failed to save snapshot '" + pending.getFullName() + "'", e);
+                runOnMain(() -> {
+                    activeOperations.remove(operationId);
+                    future.completeExceptionally(e);
+                });
+            }
+        };
+
+        if (configManager.isAsyncOperationsEnabled()) {
+            ioExecutor.execute(write);
+        } else {
+            write.run();
+        }
+
         return future;
     }
-    
+
     /**
-     * Create snapshot synchronously (runs on main thread for WorldEdit compatibility)
-     */
-    private void createSnapshotSync(@NotNull Arena arena, @NotNull Snapshot snapshot,
-                                  @NotNull CompletableFuture<Snapshot> future, @NotNull String operationId) {
-        try {
-            // Capture blocks on main thread (WorldEdit requirement)
-            Snapshot completedSnapshot = captureArenaBlocks(arena, snapshot);
-            
-            // Store snapshot in memory
-            storeSnapshot(completedSnapshot);
-            
-            // Save to persistent storage asynchronously to avoid blocking main thread
-            CompletableFuture.runAsync(() -> {
-                try {
-                    snapshotStorage.saveSnapshot(completedSnapshot);
-                } catch (Exception e) {
-                    logger.warning("Failed to save snapshot to persistent storage: " + e.getMessage());
-                }
-            });
-            
-            // Remove from active operations
-            activeOperations.remove(operationId);
-            
-            future.complete(completedSnapshot);
-            
-        } catch (Exception e) {
-            logger.severe("Failed to create snapshot '" + snapshot.getName() + "': " + e.getMessage());
-            
-            // Mark as error
-            Snapshot errorSnapshot = snapshot.withStatus(SnapshotStatus.ERROR);
-            storeSnapshot(errorSnapshot);
-            activeOperations.remove(operationId);
-            
-            future.completeExceptionally(e);
-        }
-    }
-    
-    /**
-     * Create snapshot on main thread (WorldEdit requires main thread)
-     */
-    private void createSnapshotAsync(@NotNull Arena arena, @NotNull Snapshot snapshot,
-                                   @NotNull CompletableFuture<Snapshot> future, @NotNull String operationId) {
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                createSnapshotSync(arena, snapshot, future, operationId);
-            }
-        }.runTask(plugin); // Use runTask instead of runTaskAsynchronously for main thread
-    }
-    
-    /**
-     * Capture arena blocks using WorldEdit
-     * Phase 3 requirement: Efficient WorldEdit-based snapshot creation
+     * Copy the arena's blocks into a detached clipboard. Main thread only.
      */
     @NotNull
-    private Snapshot captureArenaBlocks(@NotNull Arena arena, @NotNull Snapshot snapshot) throws Exception {
+    private Clipboard copyArenaBlocks(@NotNull Arena arena) throws Exception {
         if (!worldEditIntegration.isAvailable()) {
             throw new IllegalStateException("WorldEdit integration not available");
         }
-        
-        // Convert arena region to WorldEdit region
-        World world = BukkitAdapter.adapt(Bukkit.getWorld(arena.getWorldName()));
+
+        org.bukkit.World bukkitWorld = Bukkit.getWorld(arena.getWorldName());
+        if (bukkitWorld == null) {
+            throw new IllegalStateException("World '" + arena.getWorldName() + "' is not loaded");
+        }
+
+        World world = BukkitAdapter.adapt(bukkitWorld);
         BlockVector3 min = BlockVector3.at(
             arena.getRegion().getMinX(),
             arena.getRegion().getMinY(),
@@ -230,57 +201,92 @@ public final class SnapshotManager {
             arena.getRegion().getMaxY(),
             arena.getRegion().getMaxZ()
         );
-        
+
         Region region = new CuboidRegion(world, min, max);
-        
-        // Create clipboard
         BlockArrayClipboard clipboard = new BlockArrayClipboard(region);
-        
-        // Copy blocks to clipboard
+
         try (EditSession editSession = WorldEdit.getInstance().newEditSession(world)) {
-            ForwardExtentCopy forwardExtentCopy = new ForwardExtentCopy(
-                editSession, region, clipboard, region.getMinimumPoint()
-            );
-            
-            Operations.complete(forwardExtentCopy);
+            ForwardExtentCopy copy = new ForwardExtentCopy(editSession, region, clipboard, region.getMinimumPoint());
+            Operations.complete(copy);
         }
-        
-        // Save clipboard to file with compression
-        File snapshotFile = snapshotStorage.getSnapshotFile(snapshot);
-        long blockCount = region.getVolume();
-        long fileSize = saveClipboardToFile(clipboard, snapshotFile);
-        
-        // Create updated snapshot with actual block count and file size
-        return Snapshot.builder(snapshot.getName(), snapshot.getArenaName())
-            .worldName(snapshot.getWorldName())
-            .createdAt(snapshot.getCreatedAt())
-            .createdBy(snapshot.getCreatedBy())
-            .description(snapshot.getDescription())
-            .blockCount(blockCount)
+
+        return clipboard;
+    }
+
+    /**
+     * Write the schematic and its snapshots.yml entry. Safe to call off the main thread.
+     */
+    @NotNull
+    private Snapshot writeSnapshot(@NotNull Snapshot pending, @NotNull Clipboard clipboard) throws IOException {
+        File snapshotFile = snapshotStorage.getSnapshotFile(pending);
+        long fileSize;
+        try {
+            fileSize = saveClipboardToFile(clipboard, snapshotFile);
+        } catch (IOException | RuntimeException e) {
+            snapshotFile.delete(); // don't leave a half-written schematic behind
+            throw e;
+        }
+
+        Snapshot saved = Snapshot.builder(pending.getName(), pending.getArenaName())
+            .worldName(pending.getWorldName())
+            .createdAt(pending.getCreatedAt())
+            .createdBy(pending.getCreatedBy())
+            .description(pending.getDescription())
+            .blockCount(clipboard.getRegion().getVolume())
             .fileSize(fileSize)
-            .fileName(snapshot.getFileName())
+            .fileName(pending.getFileName())
             .status(SnapshotStatus.READY)
             .build();
+
+        if (!snapshotStorage.saveSnapshot(saved)) {
+            snapshotFile.delete();
+            throw new IOException("Could not write snapshots.yml");
+        }
+        return saved;
     }
-    
-    /**
-     * Save clipboard to file with compression
-     * Phase 3 requirement: Compression & Storage
-     */
+
     private long saveClipboardToFile(@NotNull Clipboard clipboard, @NotNull File file) throws IOException {
-        file.getParentFile().mkdirs();
-        
-        // Use Sponge Schematic format (WorldEdit's native format)
-        ClipboardFormat format = BuiltInClipboardFormat.SPONGE_SCHEMATIC;
-        
-        // Save without additional compression - Sponge format handles compression internally
+        File parent = file.getParentFile();
+        if (!parent.isDirectory() && !parent.mkdirs()) {
+            throw new IOException("Could not create folder " + parent);
+        }
+
+        // Sponge v3 is WorldEdit's current native format and is compressed already
         try (FileOutputStream fos = new FileOutputStream(file);
-             ClipboardWriter writer = format.getWriter(fos)) {
-            
+             ClipboardWriter writer = BuiltInClipboardFormat.SPONGE_V3_SCHEMATIC.getWriter(fos)) {
             writer.write(clipboard);
         }
-        
+
         return file.length();
+    }
+
+    private void runOnMain(@NotNull Runnable task) {
+        if (Bukkit.isPrimaryThread()) {
+            task.run();
+        } else if (plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(plugin, task);
+        } else {
+            task.run(); // shutting down: the scheduler won't take new tasks
+        }
+    }
+
+    private boolean isBeingCreated(@NotNull String arenaName, @NotNull String snapshotName) {
+        return activeOperations.containsKey(operationKey(arenaName, snapshotName));
+    }
+
+    /**
+     * Delete every snapshot of an arena (used when the arena itself is deleted).
+     *
+     * @return how many were deleted
+     */
+    public int deleteSnapshotsForArena(@NotNull String arenaName) {
+        int deleted = 0;
+        for (Snapshot snapshot : List.copyOf(getSnapshots(arenaName))) {
+            if (deleteSnapshot(arenaName, snapshot.getName())) {
+                deleted++;
+            }
+        }
+        return deleted;
     }
     
     /**
@@ -431,8 +437,8 @@ public final class SnapshotManager {
      * @return Generated operation ID
      */
     @NotNull
-    private String generateOperationId(@NotNull String arenaName, @NotNull String snapshotName) {
-        return arenaName.toLowerCase() + ":" + snapshotName.toLowerCase() + ":" + System.currentTimeMillis();
+    private String operationKey(@NotNull String arenaName, @NotNull String snapshotName) {
+        return arenaName.toLowerCase() + ":" + snapshotName.toLowerCase();
     }
     
     /**
@@ -475,58 +481,20 @@ public final class SnapshotManager {
         return info.toString();
     }
     
-    /**
-     * Clean up old snapshots based on configuration limits
-     * 
-     * @param arenaName The arena name
-     * @return Number of snapshots cleaned up
-     */
-    public int cleanupOldSnapshots(@NotNull String arenaName) {
-        Map<String, Snapshot> arenaSnapshots = snapshots.get(arenaName.toLowerCase());
-        if (arenaSnapshots == null || arenaSnapshots.isEmpty()) {
-            return 0;
-        }
-        
-        int maxSnapshots = configManager.getMaxSnapshotsPerArena();
-        if (arenaSnapshots.size() <= maxSnapshots) {
-            return 0;
-        }
-        
-        // Sort by creation time (oldest first)
-        List<Snapshot> sortedSnapshots = arenaSnapshots.values().stream()
-            .sorted(Comparator.comparing(Snapshot::getCreatedAt))
-            .toList();
-        
-        int toRemove = arenaSnapshots.size() - maxSnapshots;
-        int removed = 0;
-        
-        for (int i = 0; i < toRemove && i < sortedSnapshots.size(); i++) {
-            Snapshot snapshot = sortedSnapshots.get(i);
-            if (deleteSnapshot(arenaName, snapshot.getName())) {
-                removed++;
-            }
-        }
-        
-        return removed;
-    }
     
     /**
      * Shutdown the snapshot manager
      */
     public void shutdown() {
-        // Wait for active operations to complete (with timeout)
-        long timeout = System.currentTimeMillis() + 30000; // 30 seconds
-        while (!activeOperations.isEmpty() && System.currentTimeMillis() < timeout) {
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
+        // Let snapshots that are still being written finish, so they aren't left half-saved
+        ioExecutor.shutdown();
+        try {
+            if (!ioExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
+                logger.warning("Gave up waiting for " + activeOperations.size() + " snapshot(s) to finish saving");
+                ioExecutor.shutdownNow();
             }
-        }
-        
-        if (!activeOperations.isEmpty()) {
-            logger.warning("Shutdown with " + activeOperations.size() + " active operations remaining");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 }

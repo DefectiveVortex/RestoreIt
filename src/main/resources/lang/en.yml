@@ -13,10 +13,10 @@ operation-failed: "§cOperation failed: {0}"
 
 # Arena messages
 arena:
-  created: "§aArena created successfully!"
-  deleted: "§aArena deleted successfully!"
-  not-found: "§cArena not found!"
-  already-exists: "That arena already exists!"
+  created: "§aArena '§e{0}§a' created!"
+  deleted: "§aArena '§e{0}§a' deleted, along with its snapshots and schedule."
+  not-found: "§cArena '§e{0}§c' not found!"
+  already-exists: "§cArena '§e{0}§c' already exists!"
   list-header: "§6§lArenas ({0}):"
   list-entry: "§8- §e{0} §7({1} blocks, {2} snapshots)"
   info: "§6Arena Info: §e{0}\n§7Size: §f{1} blocks\n§7Snapshots: §f{2}\n§7Created: §f{3}"
@@ -51,8 +51,8 @@ error:
 help:
   main-header: "§6§lRestoreIt Commands:"
   main-description: "§7Arena snapshot and restoration plugin"
-  arena-help: "§e/arena <create|delete|list|info> §7- Manage arenas"
-  snapshot-help: "§e/snapshot <create|delete|list|restore> §7- Manage snapshots"
+  arena-help: "§e/restoreit arena <create|delete|list|info> §7- Manage arenas"
+  snapshot-help: "§e/restoreit <snapshot|restore|list|delete> §7- Manage snapshots"
   reload-help: "§e/restoreit reload §7- Reload configuration"
   
 # Status messages

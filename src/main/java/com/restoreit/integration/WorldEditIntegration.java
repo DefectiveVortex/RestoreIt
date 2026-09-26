@@ -3,6 +3,7 @@ package com.restoreit.integration;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldedit.bukkit.WorldEditPlugin;
 import com.sk89q.worldedit.regions.Region;
+import com.sk89q.worldedit.IncompleteRegionException;
 import com.sk89q.worldedit.LocalSession;
 import com.sk89q.worldedit.WorldEdit;
 import com.sk89q.worldedit.session.SessionManager;
@@ -19,10 +20,6 @@ import java.util.logging.Logger;
  * 
  * This class provides a clean interface to WorldEdit functionality while
  * handling version compatibility and error conditions gracefully.
- * 
- * Following development rules:
- * - "Handle all error conditions gracefully without crashing the plugin"
- * - "WorldEdit integration layer" (Phase 1 requirement)
  * 
  * @author DefectiveVortex
  * @since 1.0
@@ -129,6 +126,8 @@ public final class WorldEditIntegration {
             
             return selection;
             
+        } catch (IncompleteRegionException e) {
+            return null; // only one corner (or none) set: an ordinary "no selection"
         } catch (Exception e) {
             logger.warning("Failed to get WorldEdit selection for player " + player.getName() + 
                           ": " + e.getMessage());

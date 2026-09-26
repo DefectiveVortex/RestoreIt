@@ -10,11 +10,6 @@ import java.util.*;
 /**
  * Arena data model representing a defined cuboid region
  * 
- * Following development rules:
- * - "Define core data structures" (Data Model responsibility)
- * - "Immutable objects where possible to reduce complexity and bugs"
- * - "Single Responsibility: Each class should have one clear responsibility"
- * 
  * @author DefectiveVortex
  * @since 1.0
  */
